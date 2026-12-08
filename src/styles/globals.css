@@ -1,0 +1,241 @@
+@import 'tailwindcss';
+@import 'katex/dist/katex.min.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-elevated: #ffffff;
+  --fg-primary: #0f172a;
+  --fg-secondary: #475569;
+  --fg-muted: #64748b;
+  --border-line: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-fg: #ffffff;
+
+  --font-active: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.dark {
+  --bg-canvas: #09090b;
+  --bg-surface: #111114;
+  --bg-subtle: #18181c;
+  --bg-elevated: #1c1c21;
+  --fg-primary: #f4f4f5;
+  --fg-secondary: #a1a1aa;
+  --fg-muted: #71717a;
+  --border-line: #27272a;
+  --border-strong: #3f3f46;
+
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-fg: #ffffff;
+}
+
+/* Accent Color Presets */
+html[data-accent='emerald'] {
+  --accent: #059669;
+  --accent-hover: #047857;
+  --accent-soft: rgba(5, 150, 105, 0.11);
+}
+html.dark[data-accent='emerald'] {
+  --accent: #10b981;
+  --accent-hover: #34d399;
+  --accent-soft: rgba(16, 185, 129, 0.15);
+}
+
+html[data-accent='violet'] {
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --accent-soft: rgba(124, 58, 237, 0.11);
+}
+html.dark[data-accent='violet'] {
+  --accent: #8b5cf6;
+  --accent-hover: #a78bfa;
+  --accent-soft: rgba(139, 92, 246, 0.15);
+}
+
+html[data-accent='amber'] {
+  --accent: #d97706;
+  --accent-hover: #b45309;
+  --accent-soft: rgba(217, 119, 6, 0.12);
+}
+html.dark[data-accent='amber'] {
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-soft: rgba(245, 158, 11, 0.15);
+}
+
+html[data-accent='rose'] {
+  --accent: #e11d48;
+  --accent-hover: #be123c;
+  --accent-soft: rgba(225, 29, 72, 0.11);
+}
+html.dark[data-accent='rose'] {
+  --accent: #f43f5e;
+  --accent-hover: #fb7185;
+  --accent-soft: rgba(244, 63, 94, 0.15);
+}
+
+html[data-accent='cyan'] {
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-soft: rgba(2, 132, 199, 0.11);
+}
+html.dark[data-accent='cyan'] {
+  --accent: #06b6d4;
+  --accent-hover: #22d3ee;
+  --accent-soft: rgba(6, 182, 212, 0.15);
+}
+
+html[data-accent='indigo'] {
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.11);
+}
+html.dark[data-accent='indigo'] {
+  --accent: #6366f1;
+  --accent-hover: #818cf8;
+  --accent-soft: rgba(99, 102, 241, 0.15);
+}
+
+/* Font Presets */
+html[data-font='inter'] {
+  --font-active: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+html[data-font='lexend'] {
+  --font-active: 'Lexend', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+html[data-font='mono'] {
+  --font-active: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+@theme {
+  --color-bg-canvas: var(--bg-canvas);
+  --color-bg-surface: var(--bg-surface);
+  --color-bg-subtle: var(--bg-subtle);
+  --color-bg-elevated: var(--bg-elevated);
+  --color-fg-primary: var(--fg-primary);
+  --color-fg-secondary: var(--fg-secondary);
+  --color-fg-muted: var(--fg-muted);
+  --color-border-line: var(--border-line);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-fg: var(--accent-fg);
+  --font-sans: var(--font-active);
+  --font-mono: var(--font-code);
+}
+
+html,
+body {
+  font-family: var(--font-active);
+  background-color: var(--bg-canvas);
+  color: var(--fg-primary);
+}
+
+html[data-density='compact'] {
+  font-size: 14.5px;
+}
+
+/* Clean Scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+/* Rich Content Typography (Materials, Assignments, Announcements) */
+.rich-prose {
+  color: var(--fg-primary);
+  line-height: 1.7;
+  font-size: 0.95rem;
+  word-break: break-word;
+}
+.rich-prose h2 {
+  font-size: 1.2rem;
+  font-weight: 700;
+  margin-top: 1.25rem;
+  margin-bottom: 0.5rem;
+  letter-spacing: -0.01em;
+}
+.rich-prose h3 {
+  font-size: 1.05rem;
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+}
+.rich-prose p {
+  margin-bottom: 0.75rem;
+}
+.rich-prose p:last-child {
+  margin-bottom: 0;
+}
+.rich-prose ul {
+  list-style: disc;
+  padding-left: 1.35rem;
+  margin-bottom: 0.75rem;
+}
+.rich-prose ol {
+  list-style: decimal;
+  padding-left: 1.35rem;
+  margin-bottom: 0.75rem;
+}
+.rich-prose li {
+  margin-bottom: 0.25rem;
+}
+.rich-prose blockquote {
+  border-left: 3px solid var(--accent);
+  background: var(--bg-subtle);
+  padding: 0.65rem 0.9rem;
+  border-radius: 0 0.5rem 0.5rem 0;
+  margin: 0.85rem 0;
+  color: var(--fg-secondary);
+}
+.rich-prose a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-weight: 500;
+}
+.rich-prose code:not(pre code) {
+  font-family: var(--font-code);
+  font-size: 0.84em;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+  padding: 0.12rem 0.38rem;
+  border-radius: 0.35rem;
+}
+.rich-prose pre {
+  font-family: var(--font-code);
+  font-size: 0.84rem;
+  line-height: 1.6;
+  background: #0d1117;
+  color: #e6edf3;
+  padding: 0.95rem 1rem;
+  border-radius: 0.65rem;
+  border: 1px solid #30363d;
+  overflow-x: auto;
+  margin: 0.85rem 0;
+}
+.rich-prose .math-display {
+  overflow-x: auto;
+  padding: 0.65rem 0.5rem;
+  margin: 0.75rem 0;
+  text-align: center;
+}

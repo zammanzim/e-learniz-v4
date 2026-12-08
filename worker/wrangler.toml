@@ -1,0 +1,23 @@
+# ============================================================================
+# wrangler.toml — Cloudflare Worker E-Learniz v4 (Auth Helper + R2 Storage)
+# ============================================================================
+# Cara deploy:
+#   cd worker
+#   npx wrangler secret put R2_ACCESS_KEY
+#   npx wrangler secret put R2_SECRET_KEY
+#   npx wrangler secret put SUPABASE_SERVICE_KEY
+#   npx wrangler deploy
+# ============================================================================
+
+name = "elearniz-v4-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+R2_ENDPOINT = "https://3867256d31431bf04133a573895a27da.r2.cloudflarestorage.com"
+R2_BUCKET = "e-learniz-v3"
+R2_REGION = "auto"
+PUBLIC_BASE_URL = "https://media-v3.e-learniz.my.id"
+SUPABASE_URL = "https://vttmwtlqzbbiaromohrp.supabase.co"
+SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZ0dG13dGxxemJiaWFyb21vaHJwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjUyNjg4NTMsImV4cCI6MjA4MDg0NDg1M30.16SwOEqD5ZNAgk1oWhLrL41Eqw4kkeAKTyHxkSqmpiY"
+ALLOWED_ORIGIN = "https://e-learniz.my.id, https://e-learniz.web.id, https://e-learniz-v4.pages.dev"

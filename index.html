@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="id" class="antialiased">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#09090b" id="metaThemeColor" />
+    <meta
+      name="description"
+      content="E-Learniz v4 — Portal Belajar Kelas Digital Modern: jadwal harian, materi, daftar tugas, dan ruang kolaborasi kelas."
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="E-Learniz" />
+    <title>E-Learniz — Ruang Kelas Digital</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Lexend:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('elearniz_v4_prefs');
+          var prefs = raw ? JSON.parse(raw) : {};
+          var mode = prefs.mode || 'auto';
+          var isDark =
+            mode === 'dark' ||
+            (mode === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', isDark);
+          if (prefs.accent) document.documentElement.dataset.accent = prefs.accent;
+          if (prefs.font) document.documentElement.dataset.font = prefs.font;
+          if (prefs.density) document.documentElement.dataset.density = prefs.density;
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body class="bg-bg-canvas text-fg-primary selection:bg-accent/20 selection:text-accent">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
