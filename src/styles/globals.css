@@ -141,6 +141,28 @@ body {
   font-family: var(--font-active);
   background-color: var(--bg-canvas);
   color: var(--fg-primary);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Izinkan seleksi teks hanya di input/editor dan di dalam detail card */
+input,
+textarea,
+select,
+[contenteditable='true'],
+[contenteditable='true'] *,
+.elz-selectable,
+.elz-selectable *,
+.rich-prose,
+.rich-prose * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.elz-selectable button,
+.rich-prose button {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 html[data-density='compact'] {
@@ -238,4 +260,917 @@ html[data-density='compact'] {
   padding: 0.65rem 0.5rem;
   margin: 0.75rem 0;
   text-align: center;
+}
+
+/* =====================================================================
+   GPU-COMPOSITED ANIMATIONS (60-120fps, transform & opacity ONLY)
+   Diadaptasi dari arsitektur animasi ringan osistarpanone
+   ===================================================================== */
+
+@keyframes elzViewIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.elz-view-enter {
+  animation: elzViewIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Permukaan Atmospheric Greeting Hero: ambient nuansa fase waktu WIB */
+.elz-atmo-pagi {
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(ellipse 68% 95% at 96% 0%, rgba(245, 158, 11, 0.16), transparent 64%),
+    radial-gradient(ellipse 46% 70% at 8% 100%, var(--accent-soft), transparent 62%);
+}
+.elz-atmo-siang {
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(ellipse 70% 95% at 96% 0%, var(--accent-soft), transparent 64%),
+    radial-gradient(ellipse 46% 72% at 6% 100%, rgba(14, 165, 233, 0.11), transparent 62%);
+}
+.elz-atmo-sore {
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(ellipse 70% 95% at 96% 0%, rgba(249, 115, 22, 0.17), transparent 64%),
+    radial-gradient(ellipse 48% 76% at 6% 100%, rgba(244, 63, 94, 0.1), transparent 62%);
+}
+.elz-atmo-malam {
+  background-color: var(--bg-surface);
+  background-image:
+    radial-gradient(ellipse 72% 96% at 95% 4%, var(--accent-soft), transparent 66%),
+    radial-gradient(ellipse 48% 76% at 6% 100%, rgba(99, 102, 241, 0.12), transparent 62%);
+}
+.dark .elz-atmo-pagi {
+  background-image:
+    radial-gradient(ellipse 68% 95% at 96% 0%, rgba(245, 158, 11, 0.2), transparent 64%),
+    radial-gradient(ellipse 46% 70% at 8% 100%, var(--accent-soft), transparent 62%);
+}
+.dark .elz-atmo-sore {
+  background-image:
+    radial-gradient(ellipse 70% 95% at 96% 0%, rgba(249, 115, 22, 0.21), transparent 64%),
+    radial-gradient(ellipse 48% 76% at 6% 100%, rgba(244, 63, 94, 0.13), transparent 62%);
+}
+.dark .elz-atmo-malam {
+  background-image:
+    radial-gradient(ellipse 72% 96% at 95% 4%, var(--accent-soft), transparent 66%),
+    radial-gradient(ellipse 48% 76% at 6% 100%, rgba(129, 140, 248, 0.14), transparent 62%);
+}
+
+@keyframes elzSlideNext {
+  from {
+    opacity: 0;
+    transform: translate3d(22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes elzSlidePrev {
+  from {
+    opacity: 0;
+    transform: translate3d(-22px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.elz-slide-next {
+  animation: elzSlideNext 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.elz-slide-prev {
+  animation: elzSlidePrev 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes elzSkelSweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.elz-skel {
+  background: linear-gradient(
+    90deg,
+    var(--bg-subtle) 25%,
+    color-mix(in srgb, var(--border-strong) 48%, var(--bg-subtle)) 50%,
+    var(--bg-subtle) 75%
+  );
+  background-size: 220% 100%;
+  animation: elzSkelSweep 1.35s ease-in-out infinite;
+}
+
+@keyframes elzCheckPop {
+  0% {
+    transform: scale3d(0.7, 0.7, 1) rotate(-12deg);
+  }
+  55% {
+    transform: scale3d(1.14, 1.14, 1) rotate(3deg);
+  }
+  100% {
+    transform: scale3d(1, 1, 1) rotate(0deg);
+  }
+}
+
+.elz-check-pop {
+  animation: elzCheckPop 0.24s cubic-bezier(0.22, 1.28, 0.36, 1) both;
+}
+
+@keyframes elzToastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale3d(0.96, 0.96, 1);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+@keyframes elzToastOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0) scale3d(0.95, 0.95, 1);
+  }
+}
+
+.elz-toast-in {
+  animation: elzToastIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.elz-toast-out {
+  animation: elzToastOut 0.16s ease-in both;
+}
+
+/* Tactile GPU Card Lift */
+.elz-card-hover {
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    background-color 0.16s ease;
+}
+.elz-card-hover:hover {
+  transform: translate3d(0, -2px, 0);
+}
+.elz-card-hover:active {
+  transform: translate3d(0, 0, 0) scale3d(0.992, 0.992, 1);
+}
+
+/* Smooth CSS Grid Accordion (zero JS height measurement) */
+.elz-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.2s cubic-bezier(0.34, 1.08, 0.64, 1),
+    opacity 0.16s ease;
+}
+.elz-accordion.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.elz-accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* =====================================================================
+   INTERACTIVE BOTTOM SHEET (.elz-sheet) — 60fps Drag + Rubber-Band
+   ===================================================================== */
+.elz-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 112;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 18px 16px 0;
+  background: transparent;
+  isolation: isolate;
+  pointer-events: none;
+  overflow: hidden;
+}
+.elz-sheet-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(9, 9, 11, 0.58);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transform: translateZ(0);
+  transition: opacity 0.24s ease;
+}
+.elz-sheet.open {
+  pointer-events: auto;
+}
+.elz-sheet.open > .elz-sheet-bg {
+  opacity: 1;
+  pointer-events: auto;
+}
+.elz-sheet.is-dragging > .elz-sheet-bg {
+  transition: none !important;
+}
+.elz-sheet-box {
+  position: relative;
+  z-index: 1;
+  width: min(680px, 100%);
+  max-height: min(90dvh, 860px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-line);
+  border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  box-shadow:
+    0 -12px 40px rgba(0, 0, 0, 0.2),
+    0 -2px 10px rgba(0, 0, 0, 0.08);
+  contain: layout style;
+  will-change: transform;
+  backface-visibility: hidden;
+  transform: translate3d(0, calc(100% + 20px), 0);
+  transition: transform 0.25s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.dark .elz-sheet-box {
+  border-color: var(--border-strong);
+  box-shadow:
+    0 -16px 48px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+/* Skirt bawah untuk rubber-band tarik ke atas agar tidak pernah bolong */
+.elz-sheet-box::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  top: 100%;
+  height: 76px;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border-line);
+  border-right: 1px solid var(--border-line);
+  pointer-events: none;
+}
+.dark .elz-sheet-box::after {
+  border-left-color: var(--border-strong);
+  border-right-color: var(--border-strong);
+}
+.elz-sheet-box.is-compact {
+  width: min(520px, 100%);
+}
+.elz-sheet-box.is-wide {
+  width: min(880px, 100%);
+}
+.elz-sheet.open .elz-sheet-box {
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.elz-sheet.is-dragging .elz-sheet-box {
+  transition: none !important;
+  will-change: transform;
+}
+.elz-sheet-top {
+  flex-shrink: 0;
+  background: var(--bg-surface);
+  border-radius: 22px 22px 0 0;
+  border-bottom: 1px solid var(--border-line);
+  overflow: hidden;
+}
+.elz-sheet-accent-bar {
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    color-mix(in srgb, var(--accent) 45%, transparent) 100%
+  );
+  opacity: 0.85;
+  pointer-events: none;
+}
+.elz-sheet-drag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 6px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.elz-sheet-drag:active,
+.elz-sheet.is-dragging .elz-sheet-drag {
+  cursor: grabbing;
+}
+.elz-sheet-pill {
+  width: 48px;
+  height: 5px;
+  border-radius: 999px;
+  margin-top: 9px;
+  background: var(--border-strong);
+  transition:
+    width 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s ease;
+  pointer-events: none;
+}
+.elz-sheet-drag:hover .elz-sheet-pill {
+  width: 64px;
+  background: var(--fg-muted);
+}
+.elz-sheet.is-dragging .elz-sheet-pill {
+  width: 76px;
+  background: var(--accent);
+}
+.elz-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 20px 13px;
+}
+.elz-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 16px 20px 18px;
+  background: var(--bg-surface);
+}
+.elz-sheet-foot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 20px calc(13px + env(safe-area-inset-bottom, 0px));
+  background: color-mix(in srgb, var(--bg-subtle) 65%, var(--bg-surface));
+  border-top: 1px solid var(--border-line);
+}
+@media (max-width: 679px) {
+  .elz-sheet {
+    padding: 0;
+  }
+  .elz-sheet-box,
+  .elz-sheet-box.is-wide,
+  .elz-sheet-box.is-compact {
+    width: 100%;
+    max-height: 93dvh;
+    border-left: 0;
+    border-right: 0;
+  }
+  .elz-sheet-box::after {
+    left: 0;
+    right: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+  .elz-sheet-head {
+    padding: 4px 16px 12px;
+  }
+  .elz-sheet-body {
+    padding: 14px 16px 16px;
+  }
+  .elz-sheet-foot {
+    padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* =====================================================================
+   FAST DETAIL DIALOG (.elz-det-modal) — 2-Phase Pop + Snapshot
+   ===================================================================== */
+.elz-det-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 108;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 12px;
+  isolation: isolate;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 0.14s;
+}
+.elz-det-modal.open {
+  pointer-events: auto;
+  visibility: visible;
+  transition: visibility 0s;
+}
+.elz-det-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(9, 9, 11, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 0.13s ease-in;
+}
+.elz-det-modal.open .elz-det-bg {
+  opacity: 1;
+  transition: opacity 0.14s ease-out;
+}
+.elz-det-box {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-height: min(90dvh, 840px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid var(--border-line);
+  background: var(--bg-surface);
+  color: var(--fg-primary);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.25);
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale3d(0.96, 0.96, 1);
+  will-change: opacity, transform;
+  transition:
+    opacity 0.13s ease-in,
+    transform 0.13s ease-in;
+}
+.dark .elz-det-box {
+  border-color: var(--border-strong);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.6);
+}
+.elz-det-modal.open .elz-det-box {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  transition:
+    opacity 0.14s cubic-bezier(0.2, 0.9, 0.3, 1),
+    transform 0.15s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+/* =====================================================================
+   MOBILE DRAWER (.elz-drawer-*) — Pure GPU translate3d
+   ===================================================================== */
+.elz-drawer-wrap {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  isolation: isolate;
+}
+.elz-drawer-wrap.open {
+  pointer-events: auto;
+}
+.elz-drawer-bg {
+  position: fixed;
+  inset: 0;
+  background: rgba(9, 9, 11, 0.54);
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity 0.22s ease;
+}
+.elz-drawer-wrap.open .elz-drawer-bg {
+  opacity: 1;
+}
+.elz-drawer-panel {
+  position: relative;
+  z-index: 1;
+  transform: translate3d(-100%, 0, 0);
+  will-change: transform;
+  backface-visibility: hidden;
+  transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.elz-drawer-wrap.open .elz-drawer-panel {
+  transform: translate3d(0, 0, 0);
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* =====================================================================
+   FLOATING COMMAND PILL BOTTOM NAV (.elz-cmd-*) — 100% GPU 60-120fps
+   - Expanded (puncak / scroll atas): floating pill 56px dengan ikon + label
+   - Compact (scroll bawah): scale3d(0.8, 0.82, 1) + label fade + ikon center
+   - Gliding Pill + Hold-Scrub 60fps + 2D Edge Rubber-Band
+   ===================================================================== */
+.elz-cmd-wrap,
+.elz-cmd-wrap * {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+.elz-cmd-wrap {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  z-index: 42;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+  contain: layout style;
+}
+@media (min-width: 1024px) {
+  .elz-cmd-wrap {
+    display: none;
+  }
+}
+.elz-cmd-dock {
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  max-width: 416px;
+  height: 56px;
+  padding: 5px;
+  border-radius: 20px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  box-shadow:
+    0 10px 28px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+  touch-action: none;
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  transform-origin: center bottom;
+  will-change: transform;
+  transition: transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dark .elz-cmd-dock {
+  background: #16161b;
+  border-color: #2f2f37;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.elz-cmd-dock.is-compact {
+  transform: translate3d(0, 4px, 0) scale3d(0.8, 0.82, 1);
+}
+.elz-cmd-dock.is-edge-tug {
+  transition: none !important;
+}
+.elz-cmd-glider {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  width: 60px;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 1;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  transition:
+    transform 0.36s cubic-bezier(0.22, 1.22, 0.36, 1),
+    opacity 0.18s ease;
+}
+.elz-cmd-glider.is-scrubbing {
+  transition: none !important;
+}
+.elz-cmd-glider-body {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  transform: scale3d(1, 1, 1);
+  transform-origin: center center;
+  will-change: transform;
+  transition:
+    transform 0.3s cubic-bezier(0.22, 1.34, 0.36, 1),
+    background-color 0.2s ease;
+}
+.elz-cmd-glider.is-accent .elz-cmd-glider-body {
+  background: var(--accent);
+  border-color: transparent;
+}
+.elz-cmd-glider.is-scrubbing .elz-cmd-glider-body {
+  transition: background-color 0.16s ease !important;
+}
+@keyframes elzCmdStretch {
+  0% {
+    transform: scale3d(1, 1, 1);
+  }
+  38% {
+    transform: scale3d(1.07, 0.92, 1);
+  }
+  78% {
+    transform: scale3d(0.98, 1.02, 1);
+  }
+  100% {
+    transform: scale3d(1, 1, 1);
+  }
+}
+.elz-cmd-glider.is-gliding .elz-cmd-glider-body {
+  animation: elzCmdStretch 0.36s cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+.elz-cmd-tab {
+  position: relative;
+  z-index: 2;
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0 2px;
+  border-radius: 14px;
+  color: var(--fg-muted);
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 0.16s ease,
+    transform 0.14s cubic-bezier(0.22, 1.3, 0.36, 1);
+}
+.elz-cmd-dock:not(.is-scrub-mode) .elz-cmd-tab:active {
+  transform: scale3d(0.94, 0.94, 1);
+}
+.elz-cmd-ico {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  transition:
+    color 0.16s ease,
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.elz-cmd-dock.is-compact .elz-cmd-ico {
+  transform: translate3d(0, 6px, 0) scale3d(1.2, 1.16, 1);
+}
+.elz-cmd-lbl {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.1;
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  transform-origin: center top;
+  transition:
+    opacity 0.2s ease 0.05s,
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.03s;
+}
+.elz-cmd-dock.is-compact .elz-cmd-lbl {
+  opacity: 0;
+  transform: translate3d(0, 4px, 0) scale3d(0.84, 0.84, 1);
+  pointer-events: none;
+  transition:
+    opacity 0.13s ease 0s,
+    transform 0.16s ease 0s;
+}
+.elz-cmd-dock:not(.is-scrub-mode) .elz-cmd-tab.active,
+.elz-cmd-dock.is-scrub-mode .elz-cmd-tab.scrub-focus {
+  color: var(--accent);
+}
+.elz-cmd-dock:not(.is-compact):not(.is-scrub-mode) .elz-cmd-tab.active .elz-cmd-ico,
+.elz-cmd-dock:not(.is-compact).is-scrub-mode .elz-cmd-tab.scrub-focus .elz-cmd-ico {
+  transform: translate3d(0, -0.5px, 0) scale3d(1.07, 1.07, 1);
+}
+.elz-cmd-dock.is-compact:not(.is-scrub-mode) .elz-cmd-tab.active .elz-cmd-ico,
+.elz-cmd-dock.is-compact.is-scrub-mode .elz-cmd-tab.scrub-focus .elz-cmd-ico {
+  transform: translate3d(0, 6px, 0) scale3d(1.25, 1.21, 1);
+}
+.elz-cmd-dock:not(.is-scrub-mode) .elz-cmd-tab.active .elz-cmd-lbl,
+.elz-cmd-dock.is-scrub-mode .elz-cmd-tab.scrub-focus .elz-cmd-lbl {
+  font-weight: 700;
+}
+.elz-cmd-dock:not(.glider-ready) .elz-cmd-tab.active {
+  background: var(--accent-soft);
+}
+
+/* =====================================================================
+   SMART FAB + SPEED-DIAL (.elz-fab-*) — Clean SaaS Edition
+   ===================================================================== */
+.elz-fab-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 44;
+  background: rgba(9, 9, 11, 0.34);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.16s ease,
+    visibility 0.16s ease;
+}
+.elz-fab-bg.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.elz-fab {
+  position: fixed;
+  right: 22px;
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+@media (max-width: 1023px) {
+  .elz-fab {
+    right: 16px;
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  }
+}
+.elz-fab-main {
+  pointer-events: auto;
+  position: relative;
+  height: 48px;
+  padding: 0 18px 0 15px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 80%, #000);
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--accent) 36%, transparent),
+    0 2px 6px rgba(0, 0, 0, 0.14);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    transform 0.15s cubic-bezier(0.34, 1.4, 0.64, 1),
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+.elz-fab-main:hover {
+  background: var(--accent-hover);
+  transform: translate3d(0, -2px, 0);
+}
+.elz-fab-main:active {
+  transform: scale3d(0.95, 0.95, 1);
+}
+.elz-fab-main .elz-fab-ico {
+  display: inline-grid;
+  place-items: center;
+  transition: transform 0.18s cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.elz-fab.open .elz-fab-main .elz-fab-ico {
+  transform: rotate(90deg);
+}
+.elz-fab-menu {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translate3d(0, 10px, 0) scale3d(0.96, 0.96, 1);
+  transform-origin: bottom right;
+  transition:
+    opacity 0.16s ease,
+    transform 0.18s cubic-bezier(0.34, 1.35, 0.64, 1),
+    visibility 0.16s ease;
+}
+.elz-fab.open .elz-fab-menu {
+  pointer-events: auto;
+  opacity: 1;
+  visibility: visible;
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+}
+.elz-fab-item {
+  height: 42px;
+  padding: 0 14px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg-primary);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    transform 0.14s cubic-bezier(0.34, 1.4, 0.64, 1),
+    background-color 0.14s ease,
+    border-color 0.14s ease;
+}
+.elz-fab-item:hover {
+  border-color: var(--accent);
+  transform: translate3d(-2px, -1px, 0);
+}
+.elz-fab-item:active {
+  transform: scale3d(0.96, 0.96, 1);
+}
+@media (max-width: 639px) {
+  .elz-fab-main {
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    border-radius: 999px;
+  }
+  .elz-fab-main .elz-fab-lbl {
+    display: none;
+  }
+}
+
+/* =====================================================================
+   PORTAL DROPDOWN (.elz-dd-*) — Fast Directional Pop
+   ===================================================================== */
+.elz-dd-portal {
+  z-index: 260;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, -6px, 0) scale3d(0.97, 0.97, 1);
+  transform-origin: top center;
+  will-change: opacity, transform;
+  transition:
+    opacity 0.12s ease-in,
+    transform 0.12s ease-in;
+}
+.elz-dd-portal.is-flipped {
+  transform: translate3d(0, 6px, 0) scale3d(0.97, 0.97, 1);
+  transform-origin: bottom center;
+}
+.elz-dd-portal.is-shown {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  transition:
+    opacity 0.13s cubic-bezier(0.2, 0.9, 0.3, 1),
+    transform 0.14s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+/* Lightbox Overlay 2-phase */
+.elz-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.elz-lightbox.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Respect Reduced Motion */
+@media (prefers-reduced-motion: reduce) {
+  .elz-view-enter,
+  .elz-slide-next,
+  .elz-slide-prev,
+  .elz-skel,
+  .elz-check-pop,
+  .elz-toast-in,
+  .elz-toast-out,
+  .elz-cmd-glider.is-gliding .elz-cmd-glider-body {
+    animation: none !important;
+  }
+  .elz-sheet-bg,
+  .elz-sheet-box,
+  .elz-det-modal,
+  .elz-det-bg,
+  .elz-det-box,
+  .elz-drawer-bg,
+  .elz-drawer-panel,
+  .elz-cmd-dock,
+  .elz-cmd-glider,
+  .elz-cmd-glider-body,
+  .elz-cmd-ico,
+  .elz-cmd-lbl,
+  .elz-dd-portal,
+  .elz-lightbox,
+  .elz-accordion {
+    transition: none !important;
+  }
 }

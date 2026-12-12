@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  ChevronRight,
   Eye,
   GraduationCap,
   KeyRound,
@@ -12,7 +12,6 @@ import {
   ShieldCheck,
   Sparkles,
   Unlock,
-  UserCheck,
   Users,
 } from 'lucide-react';
 import {
@@ -28,7 +27,8 @@ import {
 import { useAuth } from './AuthContext';
 import { useToast } from '@/components/ui/ToastContext';
 import { Avatar, Button } from '@/components/ui/Primitives';
-import { EASE_OUT_EXPO, SlidingTabPill } from '@/components/ui/MotionPrimitives';
+import { SegmentedGlider } from '@/components/ui/SegmentedGlider';
+import { Dropdown } from '@/components/ui/Dropdown';
 import type { UserProfile } from '@/types/database';
 
 type LoginTab = 'student' | 'staff' | 'guest';
@@ -46,6 +46,7 @@ export function LoginPage() {
   } = useAuth();
 
   const [tab, setTab] = useState<LoginTab>('student');
+  const roleTabsRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStudent, setSelectedStudent] = useState<UserProfile | null>(null);
   const [wantPinOnClaim, setWantPinOnClaim] = useState(false);
@@ -213,12 +214,7 @@ export function LoginPage() {
 
   return (
     <div className="min-h-dvh bg-bg-canvas flex flex-col justify-center py-8 px-4">
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
-        className="w-full max-w-md mx-auto space-y-5"
-      >
+      <div className="w-full max-w-md mx-auto space-y-5 elz-view-enter">
         {/* Brand Header */}
         <div className="text-center space-y-2">
           <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-accent text-accent-fg shadow-sm">
@@ -232,8 +228,16 @@ export function LoginPage() {
 
         {/* Main Card */}
         <div className="rounded-2xl border border-border-line bg-bg-surface shadow-sm overflow-hidden">
-          {/* Role Switcher Tabs dengan Sliding Pill */}
-          <div className="grid grid-cols-3 border-b border-border-line bg-bg-subtle/60 p-1.5 gap-1">
+          {/* Role Switcher Tabs dengan Pure-GPU Sliding Pill */}
+          <div
+            ref={roleTabsRef}
+            className="relative grid grid-cols-3 border-b border-border-line bg-bg-subtle/60 p-1.5 gap-1"
+          >
+            <SegmentedGlider
+              containerRef={roleTabsRef}
+              activeKey={tab}
+              className="rounded-xl bg-bg-surface border border-border-line shadow-xs"
+            />
             {(
               [
                 { key: 'student', label: 'Siswa', icon: Users },
@@ -247,56 +251,44 @@ export function LoginPage() {
                 <button
                   key={item.key}
                   type="button"
+                  data-tab-key={item.key}
                   onClick={() => {
                     setTab(item.key);
                     setSelectedStudent(null);
                   }}
-                  className={`relative flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`relative z-10 flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors cursor-pointer ${
                     active ? 'text-fg-primary' : 'text-fg-muted hover:text-fg-primary'
                   }`}
                 >
-                  {active && (
-                    <SlidingTabPill
-                      layoutId="login-role-tab-pill"
-                      className="rounded-xl bg-bg-surface border border-border-line shadow-xs"
-                    />
-                  )}
-                  <Icon className="relative z-10 h-3.5 w-3.5" />
-                  <span className="relative z-10">{item.label}</span>
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{item.label}</span>
                 </button>
               );
             })}
           </div>
 
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={`${tab}-${selectedStudent?.id ?? 'list'}-${wantPinOnClaim ? 'pin' : 'choice'}`}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.18, ease: EASE_OUT_EXPO }}
-              className="p-5 space-y-4"
-            >
+          <div
+            key={`${tab}-${selectedStudent?.id ?? 'list'}-${wantPinOnClaim ? 'pin' : 'choice'}`}
+            className="p-5 space-y-4 elz-view-enter"
+          >
             {/* Pemilih Kelas untuk Siswa & Tamu */}
             {tab !== 'staff' && (
               <div>
                 <label className="block text-xs font-semibold text-fg-secondary mb-1.5">
                   Pilih Kelas
                 </label>
-                <select
+                <Dropdown
                   value={activeClass?.slug || ''}
-                  onChange={(e) => {
-                    setActiveClassBySlug(e.target.value);
+                  onChange={(val) => {
+                    setActiveClassBySlug(val);
                     setSelectedStudent(null);
                   }}
-                  className="w-full rounded-xl border border-border-line bg-bg-subtle/50 px-3.5 py-2.5 text-sm font-medium text-fg-primary focus:border-accent focus:outline-none"
-                >
-                  {classes.map((cls) => (
-                    <option key={cls.id} value={cls.slug}>
-                      {cls.name} ({cls.academic_year})
-                    </option>
-                  ))}
-                </select>
+                  options={classes.map((cls) => ({
+                    value: cls.slug,
+                    label: `${cls.name} (${cls.academic_year})`,
+                  }))}
+                  searchable={false}
+                />
               </div>
             )}
 
@@ -433,22 +425,22 @@ export function LoginPage() {
                     <Button
                       type="button"
                       className="w-full"
-                      onClick={() => setWantPinOnClaim(true)}
+                      onClick={() => void handleClaimWithoutSecret()}
                       disabled={submitting}
                     >
-                      <Lock className="h-4 w-4" />
-                      Pasang PIN / Password Sendiri
+                      <span>{submitting ? 'Menyiapkan Sesi...' : 'Masuk'}</span>
+                      {!submitting && <ChevronRight className="h-4 w-4" />}
                     </Button>
 
                     <Button
                       type="button"
                       variant="secondary"
                       className="w-full"
-                      onClick={() => void handleClaimWithoutSecret()}
+                      onClick={() => setWantPinOnClaim(true)}
                       disabled={submitting}
                     >
-                      <UserCheck className="h-4 w-4" />
-                      {submitting ? 'Menyiapkan Sesi...' : 'Langsung Masuk Tanpa PIN'}
+                      <Lock className="h-4 w-4" />
+                      Pasang PIN buat akun sendiri
                     </Button>
                   </div>
                 ) : (
@@ -548,10 +540,9 @@ export function LoginPage() {
                 </Button>
               </form>
             )}
-            </motion.div>
-          </AnimatePresence>
+          </div>
         </div>
-      </motion.div>
+      </div>
     </div>
   );
 }

@@ -1,23 +1,15 @@
-import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, Bell, ExternalLink, PartyPopper, Sparkles } from 'lucide-react';
+import { AlertTriangle, Bell, ExternalLink, PartyPopper } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { getGreetingKey } from '@/lib/time-wib';
 import { useAuth } from '@/features/auth/AuthContext';
-import { useTheme } from '@/features/personalization/ThemeContext';
 import { DailyCard } from '@/features/daily-card/DailyCard';
 import { AnnouncementsSection } from '@/features/announcements/AnnouncementsSection';
-import type { DictKey } from '@/lib/i18n';
+import { HomeGreetingHero } from './HomeGreetingHero';
 import type { SystemNotice } from '@/types/database';
 
 export function HomePage() {
-  const { activeClass, profile, guestName } = useAuth();
-  const { t } = useTheme();
+  const { activeClass } = useAuth();
   const classId = activeClass?.id ?? null;
-
-  const greetingText = t(`greet_${getGreetingKey()}` as DictKey);
-  const displayName =
-    profile?.nickname || profile?.full_name.split(' ')[0] || guestName || 'Teman';
 
   const { data: notices = [] } = useQuery({
     queryKey: ['system-notices-active', classId],
@@ -38,7 +30,7 @@ export function HomePage() {
   });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Banner System Notice (jika ada yang aktif) */}
       {notices.length > 0 && (
         <div className="space-y-2">
@@ -88,35 +80,15 @@ export function HomePage() {
         </div>
       )}
 
-      {/* Welcome Banner Ringkas */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-fg-primary">
-            {greetingText}, {displayName}
-          </h1>
-          <p className="text-xs sm:text-sm text-fg-muted mt-0.5">
-            {activeClass?.name} • Tahun Ajaran {activeClass?.academic_year}
-            {activeClass?.homeroom_teacher ? ` • Wali Kelas: ${activeClass.homeroom_teacher}` : ''}
-          </p>
-        </div>
-
-        {!profile && (
-          <Link
-            to="/login"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-accent text-accent-fg px-3.5 py-2 text-xs font-semibold shadow-2xs hover:bg-accent-hover transition-colors"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Masuk Akun Siswa
-          </Link>
-        )}
-      </div>
+      {/* Atmospheric Time-of-Day Greeting Hero */}
+      <HomeGreetingHero />
 
       {/* Main 2-Column Clean SaaS Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-7">
           <DailyCard />
         </div>
-        <div className="lg:col-span-5">
+        <div className="lg:col-span-5 lg:sticky lg:top-20">
           <AnnouncementsSection />
         </div>
       </div>

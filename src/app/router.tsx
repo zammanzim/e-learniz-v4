@@ -46,6 +46,11 @@ const AdminOverview = lazy(() =>
     default: m.AdminOverview,
   })),
 );
+const ContentManager = lazy(() =>
+  import('@/features/admin/ContentManager').then((m) => ({
+    default: m.ContentManager,
+  })),
+);
 const TaskMatrix = lazy(() =>
   import('@/features/admin/TaskMatrix').then((m) => ({ default: m.TaskMatrix })),
 );
@@ -107,6 +112,7 @@ export function AppRoutes() {
 
             <Route path="/admin" element={<AdminShell />}>
               <Route index element={<AdminOverview />} />
+              <Route path="content" element={<ContentManager />} />
               <Route path="matrix" element={<TaskMatrix />} />
               <Route path="users" element={<UsersManager />} />
               <Route path="schedule" element={<ScheduleEditor />} />

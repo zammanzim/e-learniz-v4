@@ -16,6 +16,8 @@ interface AuthContextValue {
   isStaff: boolean;
   isClassAdmin: boolean;
   isSuperAdmin: boolean;
+  studentPreview: boolean;
+  setStudentPreview: (enabled: boolean) => void;
   canManageActiveClassContent: boolean;
   canAdminActiveClass: boolean;
   setActiveClassBySlug: (slug: string) => void;
@@ -52,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [guestName, setGuestNameState] = useState<string>(
     () => localStorage.getItem(GUEST_NAME_STORAGE_KEY) || '',
   );
+  const [studentPreview, setStudentPreview] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const refreshClasses = useCallback(async () => {
@@ -148,6 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
     setProfile(null);
+    setStudentPreview(false);
   }, []);
 
   const activeClass = useMemo(() => {
@@ -166,11 +170,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     profile?.role === 'teacher' || profile?.role === 'class_admin' || profile?.role === 'super_admin';
 
   const canManageActiveClassContent = Boolean(
-    isSuperAdmin || (isStaff && activeClass && profile?.class_id === activeClass.id),
+    !studentPreview &&
+      (isSuperAdmin || (isStaff && activeClass && profile?.class_id === activeClass.id)),
   );
 
   const canAdminActiveClass = Boolean(
-    isSuperAdmin || (profile?.role === 'class_admin' && activeClass && profile.class_id === activeClass.id),
+    !studentPreview &&
+      (isSuperAdmin ||
+        (profile?.role === 'class_admin' && activeClass && profile.class_id === activeClass.id)),
   );
 
   const value = useMemo<AuthContextValue>(
@@ -184,6 +191,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isStaff,
       isClassAdmin,
       isSuperAdmin,
+      studentPreview,
+      setStudentPreview,
       canManageActiveClassContent,
       canAdminActiveClass,
       setActiveClassBySlug,
@@ -202,6 +211,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isStaff,
       isClassAdmin,
       isSuperAdmin,
+      studentPreview,
       canManageActiveClassContent,
       canAdminActiveClass,
       setActiveClassBySlug,

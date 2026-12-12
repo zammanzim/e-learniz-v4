@@ -1,48 +1,83 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   CheckSquare,
   Compass,
+  Eye,
   GraduationCap,
   Home,
   LayoutDashboard,
-  LogIn,
   Menu,
-  Moon,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
-  Sun,
   UserCircle2,
   X,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getSubjectIcon } from '@/lib/icons';
+import { useOverlayBackClose } from '@/hooks/useOverlayBackClose';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTheme } from '@/features/personalization/ThemeContext';
-import { VisitorHeaderPill } from '@/features/visitors/VisitorContext';
-import { Avatar } from '@/components/ui/Primitives';
-import { EASE_OUT_EXPO, SPRING_GENTLE, SPRING_SNAPPY } from '@/components/ui/MotionPrimitives';
+import { MobileBottomNav, type MobileNavTab } from '@/components/ui/MobileBottomNav';
+import { HeaderMoreMenu } from './HeaderMoreMenu';
 import type { Subject } from '@/types/database';
 
 export function AppShell() {
   const location = useLocation();
   const {
-    classes,
     activeClass,
     profile,
-    isGuest,
     isStaff,
-    isSuperAdmin,
-    setActiveClassBySlug,
+    studentPreview,
+    setStudentPreview,
   } = useAuth();
-  const { prefs, resolvedDark, setMode, t } = useTheme();
+  const { prefs, t } = useTheme();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [drawerRendered, setDrawerRendered] = useState(false);
+  const [drawerShown, setDrawerShown] = useState(false);
+  const drawerPanelRef = useRef<HTMLElement>(null);
+
+  // Tombol Back HP nutup Mobile Drawer
+  useOverlayBackClose(mobileDrawerOpen, () => setMobileDrawerOpen(false));
+
+  // 2-fase mount/unmount drawer 60fps (persis Sidebar di osistarpanone)
+  useEffect(() => {
+    if (mobileDrawerOpen) {
+      setDrawerRendered(true);
+      return;
+    }
+    setDrawerShown(false);
+    const timer = window.setTimeout(() => setDrawerRendered(false), 240);
+    return () => window.clearTimeout(timer);
+  }, [mobileDrawerOpen]);
+
+  useLayoutEffect(() => {
+    if (!drawerRendered || !mobileDrawerOpen) return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      if (drawerPanelRef.current) void drawerPanelRef.current.getBoundingClientRect();
+      raf2 = requestAnimationFrame(() => setDrawerShown(true));
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [drawerRendered, mobileDrawerOpen]);
+
+  // Esc menutup drawer mobile
+  useEffect(() => {
+    if (!mobileDrawerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileDrawerOpen]);
 
   const classId = activeClass?.id ?? null;
 
@@ -95,7 +130,38 @@ export function AppShell() {
     { to: '/tampilan', label: t('nav_personalization'), icon: Palette },
   ];
 
-  const canSwitchClass = isSuperAdmin || isGuest;
+  const mobileTabs = useMemo<MobileNavTab[]>(
+    () => [
+      { key: 'home', to: '/', label: t('nav_home'), icon: Home, end: true },
+      {
+        key: 'tugas',
+        to: '/tugas',
+        label: prefs.locale === 'en' ? 'Tasks' : 'Tugas',
+        icon: CheckSquare,
+        badge: pendingTasksCount > 0 ? pendingTasksCount : undefined,
+      },
+      { key: 'materi', to: '/materi', label: t('nav_materials'), icon: BookOpen },
+      {
+        key: 'mapel',
+        to: '/mapel',
+        label: prefs.locale === 'en' ? 'Subjects' : 'Mapel',
+        icon: Compass,
+      },
+      {
+        key: 'akun',
+        to: profile ? '/akun' : '/login',
+        label: profile
+          ? prefs.locale === 'en'
+            ? 'Account'
+            : 'Akun'
+          : prefs.locale === 'en'
+            ? 'Sign In'
+            : 'Masuk',
+        icon: UserCircle2,
+      },
+    ],
+    [pendingTasksCount, profile, prefs.locale, t],
+  );
 
   const renderSidebarLinks = (isMobileDrawer: boolean, onClickItem?: () => void) => (
     <div className="flex flex-col h-full">
@@ -109,34 +175,21 @@ export function AppShell() {
               end={item.end}
               onClick={onClickItem}
               className={({ isActive }) =>
-                `relative flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors ${
+                `flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-sm font-medium transition-colors active:scale-[0.98] ${
                   isActive
-                    ? 'text-accent font-semibold'
+                    ? 'bg-accent-soft text-accent font-semibold'
                     : 'text-fg-secondary hover:bg-bg-subtle hover:text-fg-primary'
                 }`
               }
             >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.span
-                      layoutId={isMobileDrawer ? 'mobile-drawer-nav-pill' : 'desktop-sidebar-nav-pill'}
-                      transition={SPRING_SNAPPY}
-                      className="absolute inset-0 rounded-xl bg-accent-soft pointer-events-none"
-                    />
-                  )}
-                  <span className="relative z-10 flex items-center gap-2.5 min-w-0">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    {(!collapsed || isMobileDrawer) && (
-                      <span className="truncate">{item.label}</span>
-                    )}
-                  </span>
-                  {(!collapsed || isMobileDrawer) && item.badge !== undefined && (
-                    <span className="relative z-10 rounded-full bg-accent text-accent-fg px-1.5 py-0.5 text-[10px] font-bold">
-                      {item.badge}
-                    </span>
-                  )}
-                </>
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="h-4 w-4 shrink-0" />
+                {(!collapsed || isMobileDrawer) && <span className="truncate">{item.label}</span>}
+              </span>
+              {(!collapsed || isMobileDrawer) && item.badge !== undefined && (
+                <span className="rounded-full bg-accent text-accent-fg px-1.5 py-0.5 text-[10px] font-bold">
+                  {item.badge}
+                </span>
               )}
             </NavLink>
           );
@@ -200,12 +253,12 @@ export function AppShell() {
   return (
     <div className="min-h-dvh flex flex-col bg-bg-canvas text-fg-primary">
       {/* Top Navbar */}
-      <header className="sticky top-0 z-40 h-14 border-b border-border-line bg-bg-surface/85 backdrop-blur-md px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+      <header className="sticky top-0 z-40 h-14 border-b border-border-line bg-bg-surface/95 px-3 sm:px-4 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
           <button
             type="button"
             onClick={() => setMobileDrawerOpen(true)}
-            className="lg:hidden rounded-xl p-2 text-fg-secondary hover:bg-bg-subtle active:scale-95 transition-transform cursor-pointer"
+            className="lg:hidden rounded-xl p-1.5 sm:p-2 text-fg-secondary hover:bg-bg-subtle active:scale-95 transition-transform cursor-pointer shrink-0"
             aria-label="Buka Menu"
           >
             <Menu className="h-5 w-5" />
@@ -214,7 +267,7 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="hidden lg:inline-flex rounded-xl p-1.5 text-fg-muted hover:bg-bg-subtle hover:text-fg-primary active:scale-95 transition-transform cursor-pointer"
+            className="hidden lg:inline-flex rounded-xl p-1.5 text-fg-muted hover:bg-bg-subtle hover:text-fg-primary active:scale-95 transition-transform cursor-pointer shrink-0"
             title={collapsed ? 'Perlebar Sidebar' : 'Kecilkan Sidebar'}
           >
             {collapsed ? (
@@ -224,205 +277,99 @@ export function AppShell() {
             )}
           </button>
 
-          <Link to="/" className="flex items-center gap-2 group">
-            <motion.div
-              whileHover={{ rotate: -6, scale: 1.05 }}
-              whileTap={{ scale: 0.94 }}
-              transition={SPRING_SNAPPY}
-              className="h-8 w-8 rounded-xl bg-accent text-accent-fg flex items-center justify-center shadow-2xs"
-            >
+          <Link to="/" className="flex items-center gap-2 group shrink-0 whitespace-nowrap">
+            <div className="h-8 w-8 rounded-xl bg-accent text-accent-fg flex items-center justify-center shadow-2xs shrink-0 transition-transform duration-150 group-hover:-rotate-6 group-hover:scale-105 group-active:scale-95">
               <GraduationCap className="h-4.5 w-4.5" />
-            </motion.div>
-            <span className="font-bold text-sm sm:text-base tracking-tight">
-              E-Learniz <span className="text-xs font-medium text-fg-muted">v4</span>
+            </div>
+            <span className="font-bold text-sm sm:text-base tracking-tight whitespace-nowrap">
+              E-Learniz{' '}
+              <span className="hidden sm:inline text-xs font-medium text-fg-muted">v4</span>
             </span>
           </Link>
         </div>
 
-        <div className="flex items-center gap-2">
-          {canSwitchClass && classes.length > 1 ? (
-            <select
-              value={activeClass?.slug || ''}
-              onChange={(e) => setActiveClassBySlug(e.target.value)}
-              className="rounded-xl border border-border-line bg-bg-surface px-2.5 py-1.5 text-xs font-semibold text-fg-primary focus:border-accent focus:outline-none"
-              aria-label={t('switch_class')}
-            >
-              {classes.map((cls) => (
-                <option key={cls.id} value={cls.slug}>
-                  {cls.name}
-                </option>
-              ))}
-            </select>
-          ) : (
-            activeClass && (
-              <span className="hidden sm:inline-flex rounded-xl border border-border-line bg-bg-subtle/70 px-2.5 py-1 text-xs font-semibold text-fg-secondary">
-                {activeClass.name}
-              </span>
-            )
-          )}
-
-          <VisitorHeaderPill />
-
-          {/* Quick Dark/Light Toggle dengan animasi putar halus */}
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.9 }}
-            onClick={() => setMode(resolvedDark ? 'light' : 'dark')}
-            className="rounded-xl border border-border-line bg-bg-surface hover:bg-bg-subtle p-1.5 text-fg-secondary cursor-pointer overflow-hidden"
-            title={`Tema saat ini: ${prefs.mode}`}
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.span
-                key={resolvedDark ? 'sun' : 'moon'}
-                initial={{ rotate: -45, opacity: 0, scale: 0.7 }}
-                animate={{ rotate: 0, opacity: 1, scale: 1 }}
-                exit={{ rotate: 45, opacity: 0, scale: 0.7 }}
-                transition={{ duration: 0.18 }}
-                className="block"
-              >
-                {resolvedDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </motion.span>
-            </AnimatePresence>
-          </motion.button>
-
-          {profile ? (
-            <Link
-              to="/akun"
-              className="flex items-center gap-2 rounded-xl border border-border-line bg-bg-surface hover:bg-bg-subtle active:scale-[0.98] pl-1.5 pr-2.5 py-1 transition-all"
-            >
-              <Avatar name={profile.full_name} src={profile.avatar_url} size="xs" />
-              <span className="hidden sm:inline text-xs font-semibold text-fg-primary max-w-28 truncate">
-                {profile.nickname || profile.full_name}
-              </span>
-            </Link>
-          ) : (
-            <Link
-              to="/login"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-accent text-accent-fg hover:bg-accent-hover active:scale-[0.97] px-3 py-1.5 text-xs font-semibold transition-all"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>Masuk</span>
-            </Link>
-          )}
+        <div className="flex items-center gap-2 shrink-0">
+          <HeaderMoreMenu />
         </div>
       </header>
 
       {/* Body Layout */}
       <div className="flex-1 flex">
-        {/* Desktop Collapsible Sidebar */}
-        <motion.aside
-          animate={{ width: collapsed ? 64 : 240 }}
-          transition={SPRING_GENTLE}
-          className="hidden lg:block shrink-0 border-r border-border-line bg-bg-surface/60 sticky top-14 h-[calc(100dvh-3.5rem)] overflow-hidden"
+        {/* Desktop Collapsible Sidebar (Pure CSS transition — 0 JS layout thrashing) */}
+        <aside
+          className={`hidden lg:block shrink-0 border-r border-border-line bg-bg-surface/60 sticky top-14 h-[calc(100dvh-3.5rem)] overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            collapsed ? 'w-16' : 'w-60'
+          }`}
         >
           {renderSidebarLinks(false)}
-        </motion.aside>
+        </aside>
 
-        {/* Mobile Drawer Sidebar dengan AnimatePresence */}
-        <AnimatePresence>
-          {mobileDrawerOpen && (
-            <motion.div
-              key="mobile-drawer-overlay"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-              className="lg:hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px]"
-              onClick={() => setMobileDrawerOpen(false)}
-            >
-              <motion.aside
-                key="mobile-drawer-panel"
-                initial={{ x: '-100%' }}
-                animate={{ x: 0 }}
-                exit={{ x: '-100%' }}
-                transition={SPRING_GENTLE}
-                className="w-72 max-w-[82vw] h-full bg-bg-surface border-r border-border-line flex flex-col shadow-2xl"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex items-center justify-between border-b border-border-line px-4 py-3">
-                  <span className="font-bold text-sm">Navigasi Kelas</span>
-                  <button
-                    type="button"
-                    onClick={() => setMobileDrawerOpen(false)}
-                    className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-subtle active:scale-95"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <div className="flex-1 overflow-y-auto">
-                  {renderSidebarLinks(true, () => setMobileDrawerOpen(false))}
-                </div>
-              </motion.aside>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Main Content Viewport dengan Route Fade + Slide halus */}
-        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
-          <motion.div
-            key={location.pathname}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
-            className="max-w-6xl mx-auto"
+        {/* Mobile Drawer Sidebar (Pure GPU 2-fase translate3d) */}
+        {drawerRendered && (
+          <div
+            className={`lg:hidden elz-drawer-wrap ${drawerShown ? 'open' : ''}`}
+            onClick={() => setMobileDrawerOpen(false)}
           >
+            <div className="elz-drawer-bg" aria-hidden="true" />
+            <aside
+              ref={drawerPanelRef}
+              className="elz-drawer-panel w-72 max-w-[82vw] h-full bg-bg-surface border-r border-border-line flex flex-col shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-border-line px-4 py-3">
+                <span className="font-bold text-sm">Navigasi Kelas</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileDrawerOpen(false)}
+                  className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-subtle active:scale-95 cursor-pointer"
+                  aria-label="Tutup Menu"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto">
+                {renderSidebarLinks(true, () => setMobileDrawerOpen(false))}
+              </div>
+            </aside>
+          </div>
+        )}
+
+        {/* Main Content Viewport (Pure CSS GPU route enter — 0.18s) */}
+        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 pb-28 lg:pb-10">
+          {isStaff && studentPreview && (
+            <div className="max-w-6xl mx-auto mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+              <div className="flex items-center gap-2 min-w-0">
+                <Eye className="h-4 w-4 shrink-0" />
+                <span>
+                  <strong>Mode Pratinjau Siswa</strong> aktif — tombol edit dan kontrol admin sedang disembunyikan.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setStudentPreview(false)}
+                  className="rounded-lg border border-amber-500/35 bg-bg-surface/80 hover:bg-bg-surface px-2.5 py-1 text-[11px] font-semibold text-fg-primary transition-colors cursor-pointer"
+                >
+                  Matikan Pratinjau
+                </button>
+                <Link
+                  to="/admin"
+                  onClick={() => setStudentPreview(false)}
+                  className="rounded-lg bg-accent text-accent-fg hover:bg-accent-hover px-2.5 py-1 text-[11px] font-semibold transition-colors"
+                >
+                  Kembali ke Studio Admin
+                </Link>
+              </div>
+            </div>
+          )}
+          <div key={location.pathname} className="max-w-6xl mx-auto elz-view-enter">
             <Outlet />
-          </motion.div>
+          </div>
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar dengan Sliding Pill */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-border-line bg-bg-surface/95 backdrop-blur-md px-2 py-1.5 grid grid-cols-5">
-        {[
-          { to: '/', label: 'Beranda', icon: Home, end: true },
-          {
-            to: '/tugas',
-            label: 'Tugas',
-            icon: CheckSquare,
-            badge: pendingTasksCount > 0 ? pendingTasksCount : undefined,
-          },
-          { to: '/materi', label: 'Materi', icon: BookOpen },
-          { to: '/mapel', label: 'Mapel', icon: Compass },
-          {
-            to: profile ? '/akun' : '/login',
-            label: profile ? 'Akun' : 'Masuk',
-            icon: UserCircle2,
-          },
-        ].map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                `relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-medium transition-colors active:scale-95 ${
-                  isActive ? 'text-accent font-semibold' : 'text-fg-muted'
-                }`
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.span
-                      layoutId="mobile-bottom-nav-pill"
-                      transition={SPRING_SNAPPY}
-                      className="absolute inset-x-1.5 inset-y-0.5 rounded-xl bg-accent-soft pointer-events-none"
-                    />
-                  )}
-                  <Icon className="relative z-10 h-4.5 w-4.5" />
-                  <span className="relative z-10">{item.label}</span>
-                  {item.badge !== undefined && (
-                    <span className="z-20 absolute top-0.5 right-3 rounded-full bg-accent text-accent-fg px-1 text-[9px] font-bold">
-                      {item.badge}
-                    </span>
-                  )}
-                </>
-              )}
-            </NavLink>
-          );
-        })}
-      </nav>
+      {/* Floating Command Pill Bottom Nav (GPU Scroll-to-Compact + Glider + Hold-Scrub) */}
+      <MobileBottomNav tabs={mobileTabs} />
     </div>
   );
 }

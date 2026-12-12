@@ -1,14 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { AnimatePresence, motion } from 'motion/react';
 import { Eye, Laptop, MonitorSmartphone, Smartphone, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { formatWibTimeOnly } from '@/lib/time-wib';
 import { useAuth } from '@/features/auth/AuthContext';
-import { Modal } from '@/components/ui/Modal';
+import { Sheet } from '@/components/ui/Sheet';
 import { Avatar, Button } from '@/components/ui/Primitives';
 import { useToast } from '@/components/ui/ToastContext';
-import { EASE_OUT_EXPO } from '@/components/ui/MotionPrimitives';
 import type { VisitorEntry } from '@/types/database';
 
 const GUEST_ID_STORAGE_KEY = 'elearniz_v4_guest_uuid';
@@ -172,12 +170,15 @@ export function VisitorProvider({ children }: { children: React.ReactNode }) {
     >
       {children}
 
-      <Modal
+      <Sheet
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={`Pengunjung Kelas (${visitors.length})`}
         subtitle={`${activeClass?.name || ''} • ${onlineKeys.size} sedang online`}
-        size="md"
+        icon={Eye}
+        badge={`${onlineKeys.size} Online`}
+        badgeTone="info"
+        size="compact"
         footer={
           canManageActiveClassContent ? (
             <Button
@@ -256,37 +257,30 @@ export function VisitorProvider({ children }: { children: React.ReactNode }) {
                     </div>
                   </div>
 
-                  <AnimatePresence initial={false}>
-                    {expanded && (
-                      <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.2, ease: EASE_OUT_EXPO }}
-                        className="overflow-hidden"
-                      >
-                        <div className="mt-2.5 pt-2 border-t border-border-line text-[11px] text-fg-muted space-y-1">
-                          <div className="flex items-center gap-1.5">
-                            <MonitorSmartphone className="h-3.5 w-3.5 text-accent" />
-                            <span>
-                              {v.device_type || '-'} • {v.platform || '-'} • Layar {v.screen_resolution || '-'}
-                            </span>
-                          </div>
-                          {v.user_agent && (
-                            <div className="font-mono text-[10px] break-all opacity-75">
-                              {v.user_agent}
-                            </div>
-                          )}
+                  <div className={`elz-accordion ${expanded ? 'open' : ''}`}>
+                    <div className="elz-accordion-inner">
+                      <div className="mt-2.5 pt-2 border-t border-border-line text-[11px] text-fg-muted space-y-1">
+                        <div className="flex items-center gap-1.5">
+                          <MonitorSmartphone className="h-3.5 w-3.5 text-accent" />
+                          <span>
+                            {v.device_type || '-'} • {v.platform || '-'} • Layar{' '}
+                            {v.screen_resolution || '-'}
+                          </span>
                         </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
+                        {v.user_agent && (
+                          <div className="font-mono text-[10px] break-all opacity-75">
+                            {v.user_agent}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
-      </Modal>
+      </Sheet>
     </VisitorContext.Provider>
   );
 }

@@ -1,34 +1,36 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { motion } from 'motion/react';
 import {
   ArrowLeft,
   BookOpen,
   Calendar,
   CheckCircle2,
-  Circle,
-  Clock,
+  CheckSquare,
   ExternalLink,
   MessageCircle,
   Pencil,
   Plus,
   Trash2,
   User,
+  Users,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { formatWibDateTime, getDeadlineStatus } from '@/lib/time-wib';
-import { stripHtmlToExcerpt } from '@/lib/sanitize';
+import { formatWibDateTime, getEffectiveScheduleTarget } from '@/lib/time-wib';
 import { getSubjectIcon } from '@/lib/icons';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTheme } from '@/features/personalization/ThemeContext';
 import { useToast } from '@/components/ui/ToastContext';
-import { Modal } from '@/components/ui/Modal';
+import { Sheet } from '@/components/ui/Sheet';
+import { ActionFab } from '@/components/ui/ActionFab';
+import { SegmentedGlider } from '@/components/ui/SegmentedGlider';
 import { Button, EmptyState, SkeletonCard } from '@/components/ui/Primitives';
-import { EASE_OUT_EXPO, SPRING_POP, SlidingTabPill } from '@/components/ui/MotionPrimitives';
 import { RichContentRenderer } from '@/components/editor/RichContentRenderer';
 import { MediaAttachmentStrip } from '@/components/media/MediaLightbox';
+import { MaterialCard } from '@/features/materials/MaterialCard';
 import { MaterialFormModal } from '@/features/materials/MaterialFormModal';
+import { AssignmentCard, TASK_TYPE_META } from '@/features/assignments/AssignmentCard';
+import { fetchClassAssignmentStats } from '@/features/assignments/assignmentProgress';
 import { AssignmentFormModal } from '@/features/assignments/AssignmentFormModal';
 import type { DictKey } from '@/lib/i18n';
 import type {
@@ -61,12 +63,15 @@ export function SubjectDetailPage() {
   const classId = activeClass?.id ?? null;
 
   const [tab, setTab] = useState<'all' | 'materials' | 'assignments'>('all');
+  const contentTabsRef = useRef<HTMLDivElement>(null);
   const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(null);
   const [selectedAssignment, setSelectedAssignment] = useState<Assignment | null>(null);
   const [materialFormOpen, setMaterialFormOpen] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState<Material | null>(null);
   const [assignmentFormOpen, setAssignmentFormOpen] = useState(false);
   const [editingAssignment, setEditingAssignment] = useState<Assignment | null>(null);
+
+  const scheduleTarget = useMemo(() => getEffectiveScheduleTarget(), []);
 
   const { data, isLoading } = useQuery({
     queryKey: ['subject-detail', classId, slug, profile?.id],
@@ -88,6 +93,9 @@ export function SubjectDetailPage() {
           assignments: [] as Assignment[],
           weekdays: [] as number[],
           doneIds: new Set<number>(),
+          studentIdSet: new Set<number>(),
+          totalStudents: 0,
+          classDoneCounts: {} as Record<number, number>,
         };
       }
 
@@ -119,6 +127,12 @@ export function SubjectDetailPage() {
           : Promise.resolve({ data: [] as AssignmentProgress[] }),
       ]);
 
+      const assignmentsList = (assignmentsRes.data || []) as Assignment[];
+      const classStats = await fetchClassAssignmentStats(
+        classId!,
+        assignmentsList.map((a) => a.id),
+      );
+
       const weekdays = Array.from(
         new Set(((periodsRes.data || []) as Pick<SchedulePeriod, 'weekday'>[]).map((p) => p.weekday)),
       ).sort();
@@ -131,9 +145,12 @@ export function SubjectDetailPage() {
         subjects,
         subject,
         materials: (materialsRes.data || []) as Material[],
-        assignments: (assignmentsRes.data || []) as Assignment[],
+        assignments: assignmentsList,
         weekdays,
         doneIds,
+        studentIdSet: classStats.studentIdSet,
+        totalStudents: classStats.totalStudents,
+        classDoneCounts: classStats.classDoneCounts,
       };
     },
   });
@@ -141,9 +158,7 @@ export function SubjectDetailPage() {
   const toggleTask = useMutation({
     mutationFn: async ({ assignmentId, nextDone }: { assignmentId: number; nextDone: boolean }) => {
       if (!profile) {
-        toast('Masuk akun siswa dulu untuk mencentang tugas.', 'info');
-        navigate('/login');
-        return;
+        throw new Error('NOT_LOGGED_IN');
       }
       const { error } = await supabase.from('assignment_progress').upsert(
         {
@@ -156,9 +171,51 @@ export function SubjectDetailPage() {
       );
       if (error) throw error;
     },
-    onSuccess: () => {
+    onMutate: async ({ assignmentId, nextDone }) => {
+      if (!profile) return;
+      const key = ['subject-detail', classId, slug, profile.id];
+      await queryClient.cancelQueries({ queryKey: key });
+      const prev = queryClient.getQueryData<typeof data>(key);
+      if (prev) {
+        const wasDone = prev.doneIds.has(assignmentId);
+        const nextSet = new Set(prev.doneIds);
+        if (nextDone) nextSet.add(assignmentId);
+        else nextSet.delete(assignmentId);
+
+        const nextClassCounts = { ...prev.classDoneCounts };
+        if (prev.studentIdSet.has(profile.id) && wasDone !== nextDone) {
+          const currentCount = nextClassCounts[assignmentId] || 0;
+          nextClassCounts[assignmentId] = Math.max(
+            0,
+            Math.min(prev.totalStudents, currentCount + (nextDone ? 1 : -1)),
+          );
+        }
+
+        queryClient.setQueryData(key, {
+          ...prev,
+          doneIds: nextSet,
+          classDoneCounts: nextClassCounts,
+        });
+      }
+      return { prev };
+    },
+    onError: (err, _vars, ctx) => {
+      if (err instanceof Error && err.message === 'NOT_LOGGED_IN') {
+        toast('Masuk akun siswa dulu untuk mencentang tugas.', 'info');
+        navigate('/login');
+        return;
+      }
+      if (ctx?.prev && profile) {
+        queryClient.setQueryData(['subject-detail', classId, slug, profile.id], ctx.prev);
+      }
+      toast(err instanceof Error ? err.message : 'Gagal memperbarui status tugas.', 'error');
+    },
+    onSettled: () => {
       void queryClient.invalidateQueries({
         queryKey: ['subject-detail', classId, slug, profile?.id],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['assignments-page', classId, profile?.id],
       });
       void queryClient.invalidateQueries({
         queryKey: ['pending-tasks-badge', classId, profile?.id],
@@ -170,6 +227,16 @@ export function SubjectDetailPage() {
   const materials = data?.materials || [];
   const assignments = data?.assignments || [];
   const doneIds = data?.doneIds || new Set<number>();
+  const totalStudents = data?.totalStudents || 0;
+  const classDoneCounts = data?.classDoneCounts || {};
+
+  const materialMap = useMemo(() => {
+    const map = new Map<number, Material>();
+    materials.forEach((m) => map.set(m.id, m));
+    return map;
+  }, [materials]);
+
+  const isSubjectScheduledNext = (data?.weekdays || []).includes(scheduleTarget.weekday);
 
   const doneInSubject = useMemo(
     () => assignments.filter((a) => doneIds.has(a.id)).length,
@@ -304,8 +371,16 @@ export function SubjectDetailPage() {
         </div>
       </section>
 
-      {/* Content Filter Tabs dengan Sliding Pill */}
-      <div className="inline-flex rounded-xl border border-border-line bg-bg-surface p-1 gap-1">
+      {/* Content Filter Tabs dengan Pure-GPU Sliding Pill */}
+      <div
+        ref={contentTabsRef}
+        className="relative inline-flex rounded-xl border border-border-line bg-bg-surface p-1 gap-1"
+      >
+        <SegmentedGlider
+          containerRef={contentTabsRef}
+          activeKey={tab}
+          className="rounded-lg bg-accent shadow-2xs"
+        />
         {(
           [
             { key: 'all', label: `Semua (${materials.length + assignments.length})` },
@@ -318,18 +393,13 @@ export function SubjectDetailPage() {
             <button
               key={item.key}
               type="button"
+              data-tab-key={item.key}
               onClick={() => setTab(item.key)}
-              className={`relative rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              className={`relative z-10 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 active ? 'text-accent-fg' : 'text-fg-secondary hover:text-fg-primary'
               }`}
             >
-              {active && (
-                <SlidingTabPill
-                  layoutId="subject-detail-tab-pill"
-                  className="bg-accent shadow-2xs"
-                />
-              )}
-              <span className="relative z-10">{item.label}</span>
+              {item.label}
             </button>
           );
         })}
@@ -337,81 +407,32 @@ export function SubjectDetailPage() {
 
       {/* Assignments Block */}
       {(tab === 'all' || tab === 'assignments') && assignments.length > 0 && (
-        <section className="space-y-3">
+        <section className="space-y-3 elz-view-enter">
           <h2 className="text-sm font-bold text-fg-primary">Tugas Mata Pelajaran</h2>
-          <div className="space-y-2.5">
-            {assignments.map((task, idx) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {assignments.map((task) => {
               const isDone = doneIds.has(task.id);
-              const deadline = getDeadlineStatus(task.due_at, isDone, prefs.locale);
-              return (
-                <motion.article
-                  key={task.id}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{
-                    duration: 0.2,
-                    delay: Math.min(idx * 0.025, 0.2),
-                    ease: EASE_OUT_EXPO,
-                  }}
-                  whileHover={{ y: -2 }}
-                  onClick={() => setSelectedAssignment(task)}
-                  className="flex items-start gap-3.5 rounded-2xl border border-border-line bg-bg-surface hover:border-border-strong hover:shadow-sm p-4 transition-colors cursor-pointer"
-                >
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.78 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleTask.mutate({ assignmentId: task.id, nextDone: !isDone });
-                    }}
-                    className={`mt-0.5 cursor-pointer ${
-                      isDone ? 'text-emerald-500' : 'text-fg-muted hover:text-accent'
-                    }`}
-                  >
-                    <motion.span
-                      key={isDone ? 'done' : 'todo'}
-                      initial={{ scale: 0.55, rotate: -18 }}
-                      animate={{ scale: 1, rotate: 0 }}
-                      transition={SPRING_POP}
-                      className="block"
-                    >
-                      {isDone ? (
-                        <CheckCircle2 className="h-5 w-5" />
-                      ) : (
-                        <Circle className="h-5 w-5" />
-                      )}
-                    </motion.span>
-                  </motion.button>
+              const relatedMaterial = task.material_id
+                ? materialMap.get(task.material_id)
+                : undefined;
 
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3
-                        className={`text-sm font-bold ${
-                          isDone ? 'line-through text-fg-muted' : 'text-fg-primary'
-                        }`}
-                      >
-                        {task.title}
-                      </h3>
-                      {deadline.label && (
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-medium ${
-                            deadline.urgency === 'overdue'
-                              ? 'text-rose-500'
-                              : deadline.urgency === 'soon'
-                                ? 'text-amber-500'
-                                : 'text-fg-muted'
-                          }`}
-                        >
-                          <Clock className="h-3 w-3" />
-                          {deadline.label}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-fg-secondary mt-1 line-clamp-2">
-                      {stripHtmlToExcerpt(task.content_html, 150) || task.submission_note}
-                    </p>
-                  </div>
-                </motion.article>
+              return (
+                <AssignmentCard
+                  key={task.id}
+                  task={task}
+                  subject={subject}
+                  relatedMaterial={relatedMaterial}
+                  isDone={isDone}
+                  isSchedulePriority={isSubjectScheduledNext && !isDone}
+                  classDoneCount={classDoneCounts[task.id] || 0}
+                  totalStudents={totalStudents}
+                  showSubjectBadge={false}
+                  onOpenDetail={() => setSelectedAssignment(task)}
+                  onToggleDone={() =>
+                    toggleTask.mutate({ assignmentId: task.id, nextDone: !isDone })
+                  }
+                  onOpenRelatedMaterial={(mat) => setSelectedMaterial(mat)}
+                />
               );
             })}
           </div>
@@ -420,37 +441,17 @@ export function SubjectDetailPage() {
 
       {/* Materials Block */}
       {(tab === 'all' || tab === 'materials') && materials.length > 0 && (
-        <section className="space-y-3">
+        <section className="space-y-3 elz-view-enter">
           <h2 className="text-sm font-bold text-fg-primary">Materi Pembelajaran</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {materials.map((mat, idx) => (
-              <motion.article
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {materials.map((mat) => (
+              <MaterialCard
                 key={mat.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.22,
-                  delay: Math.min(idx * 0.025, 0.2),
-                  ease: EASE_OUT_EXPO,
-                }}
-                whileHover={{ y: -3 }}
-                whileTap={{ scale: 0.99 }}
-                onClick={() => setSelectedMaterial(mat)}
-                className="rounded-2xl border border-border-line bg-bg-surface hover:border-border-strong hover:shadow-sm p-4 transition-colors cursor-pointer space-y-2"
-              >
-                {mat.chapter && (
-                  <span className="inline-block rounded-lg bg-bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-secondary">
-                    {mat.chapter}
-                  </span>
-                )}
-                <h3 className="text-sm font-bold text-fg-primary">{mat.title}</h3>
-                <p className="text-xs text-fg-secondary line-clamp-3">
-                  {mat.summary || stripHtmlToExcerpt(mat.content_html, 140)}
-                </p>
-                <div className="text-[11px] text-fg-muted pt-1">
-                  {formatWibDateTime(mat.created_at, prefs.locale)}
-                </div>
-              </motion.article>
+                material={mat}
+                subject={subject}
+                showSubjectBadge={false}
+                onOpenDetail={() => setSelectedMaterial(mat)}
+              />
             ))}
           </div>
         </section>
@@ -464,13 +465,17 @@ export function SubjectDetailPage() {
         />
       )}
 
-      {/* Material Detail Modal */}
-      <Modal
+      {/* Material Detail Sheet */}
+      <Sheet
         open={Boolean(selectedMaterial)}
         onClose={() => setSelectedMaterial(null)}
         title={selectedMaterial?.title || 'Materi'}
         subtitle={selectedMaterial?.chapter || subject.name}
-        size="xl"
+        icon={BookOpen}
+        badge={selectedMaterial?.chapter || null}
+        badgeTone="info"
+        size="wide"
+        selectable
         footer={
           selectedMaterial && canManageActiveClassContent ? (
             <>
@@ -528,66 +533,160 @@ export function SubjectDetailPage() {
             <MediaAttachmentStrip attachments={selectedMaterial.attachments || []} />
           </div>
         )}
-      </Modal>
+      </Sheet>
 
-      {/* Assignment Detail Modal */}
-      <Modal
+      {/* Assignment Detail Sheet */}
+      <Sheet
         open={Boolean(selectedAssignment)}
         onClose={() => setSelectedAssignment(null)}
         title={selectedAssignment?.title || 'Tugas'}
         subtitle={
-          selectedAssignment?.due_at
-            ? `Tenggat: ${formatWibDateTime(selectedAssignment.due_at, prefs.locale)}`
-            : subject.name
+          selectedAssignment
+            ? [
+                subject.name,
+                TASK_TYPE_META[selectedAssignment.task_type]?.labelId,
+                selectedAssignment.due_at
+                  ? `Tenggat: ${formatWibDateTime(selectedAssignment.due_at, prefs.locale)}`
+                  : 'Tanpa tenggat waktu',
+              ]
+                .filter(Boolean)
+                .join(' • ')
+            : undefined
         }
-        size="xl"
+        icon={CheckSquare}
+        badge={
+          selectedAssignment
+            ? doneIds.has(selectedAssignment.id)
+              ? 'Tuntas'
+              : TASK_TYPE_META[selectedAssignment.task_type]?.labelId
+            : null
+        }
+        badgeTone="info"
+        size="wide"
+        selectable
         footer={
-          selectedAssignment && canManageActiveClassContent ? (
-            <>
+          selectedAssignment ? (
+            <div className="w-full flex flex-wrap items-center justify-between gap-2">
               <Button
-                variant="danger"
+                variant={doneIds.has(selectedAssignment.id) ? 'secondary' : 'primary'}
                 size="sm"
-                onClick={async () => {
-                  if (!window.confirm('Hapus tugas ini?')) return;
-                  await supabase.from('assignments').delete().eq('id', selectedAssignment.id);
-                  setSelectedAssignment(null);
-                  void queryClient.invalidateQueries({
-                    queryKey: ['subject-detail', classId, slug, profile?.id],
-                  });
-                }}
+                onClick={() =>
+                  toggleTask.mutate({
+                    assignmentId: selectedAssignment.id,
+                    nextDone: !doneIds.has(selectedAssignment.id),
+                  })
+                }
               >
-                <Trash2 className="h-3.5 w-3.5" />
-                Hapus
+                <CheckCircle2 className="h-4 w-4" />
+                {doneIds.has(selectedAssignment.id)
+                  ? 'Tandai Belum Selesai'
+                  : 'Tandai Tugas Selesai'}
               </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  const target = selectedAssignment;
-                  setSelectedAssignment(null);
-                  setEditingAssignment(target);
-                  setAssignmentFormOpen(true);
-                }}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Edit
-              </Button>
-            </>
+
+              {canManageActiveClassContent && (
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={async () => {
+                      if (!window.confirm('Hapus tugas ini?')) return;
+                      await supabase.from('assignments').delete().eq('id', selectedAssignment.id);
+                      setSelectedAssignment(null);
+                      void queryClient.invalidateQueries({
+                        queryKey: ['subject-detail', classId, slug, profile?.id],
+                      });
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      const target = selectedAssignment;
+                      setSelectedAssignment(null);
+                      setEditingAssignment(target);
+                      setAssignmentFormOpen(true);
+                    }}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </Button>
+                </div>
+              )}
+            </div>
           ) : undefined
         }
       >
         {selectedAssignment && (
           <div className="space-y-4">
+            {totalStudents > 0 && (() => {
+              const doneCount = Math.min(
+                classDoneCounts[selectedAssignment.id] || 0,
+                totalStudents,
+              );
+              const pct = Math.round((doneCount / totalStudents) * 100);
+              return (
+                <div className="rounded-xl border border-border-line bg-bg-canvas/70 px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-fg-primary">
+                      <Users className="h-3.5 w-3.5 text-accent" />
+                      <span>Progres Sekelas</span>
+                    </span>
+                    <span className="font-mono font-semibold text-fg-secondary tabular-nums">
+                      {doneCount}/{totalStudents} siswa ({pct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-bg-subtle overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ${
+                        pct >= 100 ? 'bg-emerald-500' : 'bg-accent'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+
             {selectedAssignment.submission_note && (
-              <div className="rounded-xl border border-border-line bg-bg-subtle/60 px-3.5 py-2.5 text-xs">
-                <strong>Catatan Pengumpulan:</strong> {selectedAssignment.submission_note}
+              <div className="rounded-xl border border-border-line bg-bg-subtle/60 px-3.5 py-2.5 text-xs text-fg-secondary">
+                <strong className="text-fg-primary">Catatan Pengumpulan:</strong>{' '}
+                {selectedAssignment.submission_note}
               </div>
             )}
+
+            {selectedAssignment.material_id && materialMap.get(selectedAssignment.material_id) && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-accent/25 bg-accent-soft/50 px-3.5 py-2.5 text-xs">
+                <span className="flex items-center gap-2 font-medium text-fg-primary min-w-0">
+                  <BookOpen className="h-4 w-4 text-accent shrink-0" />
+                  <span className="truncate">
+                    Materi Terkait:{' '}
+                    <strong>{materialMap.get(selectedAssignment.material_id)?.title}</strong>
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetMat = materialMap.get(selectedAssignment.material_id!);
+                    if (targetMat) {
+                      setSelectedAssignment(null);
+                      setSelectedMaterial(targetMat);
+                    }
+                  }}
+                  className="font-semibold text-accent hover:underline shrink-0 cursor-pointer"
+                >
+                  Buka Materi →
+                </button>
+              </div>
+            )}
+
             <RichContentRenderer html={selectedAssignment.content_html} />
             <MediaAttachmentStrip attachments={selectedAssignment.attachments || []} />
           </div>
         )}
-      </Modal>
+      </Sheet>
 
       <MaterialFormModal
         open={materialFormOpen}
@@ -614,6 +713,32 @@ export function SubjectDetailPage() {
             queryKey: ['subject-detail', classId, slug, profile?.id],
           });
         }}
+      />
+
+      <ActionFab
+        actions={[
+          {
+            id: 'new-subj-task',
+            label: 'Tambah Tugas',
+            icon: CheckSquare,
+            primary: true,
+            hidden: !canManageActiveClassContent,
+            onClick: () => {
+              setEditingAssignment(null);
+              setAssignmentFormOpen(true);
+            },
+          },
+          {
+            id: 'new-subj-mat',
+            label: 'Tambah Materi',
+            icon: BookOpen,
+            hidden: !canManageActiveClassContent,
+            onClick: () => {
+              setEditingMaterial(null);
+              setMaterialFormOpen(true);
+            },
+          },
+        ]}
       />
     </div>
   );

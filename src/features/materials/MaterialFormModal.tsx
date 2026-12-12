@@ -1,17 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Link2, Plus, Trash2 } from 'lucide-react';
+import { BookOpen, Link2, Plus, Trash2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { stripHtmlToExcerpt } from '@/lib/sanitize';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useToast } from '@/components/ui/ToastContext';
-import { Modal } from '@/components/ui/Modal';
+import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Primitives';
 import {
   normalizeEditorContentToHtml,
   RichContentEditor,
 } from '@/components/editor/RichContentEditor';
-import { MediaAttachmentUploader } from '@/components/media/MediaAttachmentUploader';
-import type { ExternalLink, Material, MediaAttachment, Subject } from '@/types/database';
+import {
+  MediaAttachmentUploader,
+  useDeferredMediaAttachments,
+} from '@/components/media/MediaAttachmentUploader';
+import type { ExternalLink, Material, Subject } from '@/types/database';
 
 interface MaterialFormModalProps {
   open: boolean;
@@ -37,35 +40,50 @@ export function MaterialFormModal({
   const [chapter, setChapter] = useState('');
   const [title, setTitle] = useState('');
   const [contentRaw, setContentRaw] = useState('');
-  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [links, setLinks] = useState<ExternalLink[]>([]);
   const [linkLabel, setLinkLabel] = useState('');
   const [linkUrl, setLinkUrl] = useState('');
   const [isPinned, setIsPinned] = useState(false);
   const [saving, setSaving] = useState(false);
+  const media = useDeferredMediaAttachments();
+  const resetMedia = media.reset;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      resetMedia([]);
+      return;
+    }
     if (editingMaterial) {
       setSubjectId(editingMaterial.subject_id);
       setChapter(editingMaterial.chapter || '');
       setTitle(editingMaterial.title);
       setContentRaw(editingMaterial.content_html || '');
-      setAttachments(editingMaterial.attachments || []);
+      resetMedia(editingMaterial.attachments || []);
       setLinks(editingMaterial.external_links || []);
       setIsPinned(editingMaterial.is_pinned);
     } else {
-      setSubjectId(defaultSubjectId || subjects[0]?.id || 0);
+      setSubjectId(defaultSubjectId || 0);
       setChapter('');
       setTitle('');
       setContentRaw('');
-      setAttachments([]);
+      resetMedia([]);
       setLinks([]);
       setIsPinned(false);
     }
     setLinkLabel('');
     setLinkUrl('');
-  }, [open, editingMaterial, defaultSubjectId, subjects]);
+  }, [open, editingMaterial, defaultSubjectId, resetMedia]);
+
+  useEffect(() => {
+    if (open && !editingMaterial && subjectId === 0 && subjects.length > 0) {
+      setSubjectId(defaultSubjectId || subjects[0].id);
+    }
+  }, [open, editingMaterial, subjectId, defaultSubjectId, subjects]);
+
+  function handleSafeClose() {
+    if (saving) return;
+    onClose();
+  }
 
   function handleAddLink() {
     const cleanUrl = linkUrl.trim();
@@ -80,13 +98,20 @@ export function MaterialFormModal({
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeClass || !subjectId || !title.trim()) {
-      toast('Pilih mata pelajaran dan isi judul materi.', 'error');
+    if (!activeClass || !subjectId || !title.trim() || saving) {
+      if (!saving) toast('Pilih mata pelajaran dan isi judul materi.', 'error');
       return;
     }
 
     setSaving(true);
+    let newlyUploadedPaths: string[] = [];
     try {
+      const { finalAttachments, uploadedPaths } = await media.uploadPending(
+        'materials',
+        activeClass.id,
+      );
+      newlyUploadedPaths = uploadedPaths;
+
       const html = normalizeEditorContentToHtml(contentRaw);
       const payload = {
         class_id: activeClass.id,
@@ -96,7 +121,7 @@ export function MaterialFormModal({
         title: title.trim(),
         summary: stripHtmlToExcerpt(html, 150),
         content_html: html,
-        attachments,
+        attachments: finalAttachments,
         external_links: links,
         is_pinned: isPinned,
       };
@@ -114,9 +139,11 @@ export function MaterialFormModal({
         toast('Materi baru berhasil ditambahkan.', 'success');
       }
 
+      await media.finalizeAfterDbSave();
       onSaved();
       onClose();
     } catch (err) {
+      await media.rollbackUploaded(newlyUploadedPaths);
       toast(err instanceof Error ? err.message : 'Gagal menyimpan materi.', 'error');
     } finally {
       setSaving(false);
@@ -124,15 +151,18 @@ export function MaterialFormModal({
   }
 
   return (
-    <Modal
+    <Sheet
       open={open}
-      onClose={onClose}
+      onClose={handleSafeClose}
       title={editingMaterial ? 'Edit Materi Pelajaran' : 'Tambah Materi Pelajaran'}
       subtitle={activeClass?.name}
-      size="xl"
+      icon={BookOpen}
+      badge={editingMaterial ? 'Edit' : 'Baru'}
+      showShortcutHint
+      size="wide"
       footer={
         <>
-          <Button variant="secondary" size="sm" onClick={onClose}>
+          <Button variant="secondary" size="sm" disabled={saving} onClick={handleSafeClose}>
             Batal
           </Button>
           <Button
@@ -140,7 +170,13 @@ export function MaterialFormModal({
             disabled={saving || !title.trim() || !subjectId}
             onClick={(e) => void handleSubmit(e)}
           >
-            {saving ? 'Menyimpan...' : editingMaterial ? 'Simpan Perubahan' : 'Terbitkan Materi'}
+            {media.uploadProgress
+              ? `Mengunggah ${media.uploadProgress.current}/${media.uploadProgress.total}...`
+              : saving
+                ? 'Menyimpan...'
+                : editingMaterial
+                  ? 'Simpan Perubahan'
+                  : 'Terbitkan Materi'}
           </Button>
         </>
       }
@@ -257,10 +293,14 @@ export function MaterialFormModal({
               Lampiran Berkas / Foto / PDF (Cloudflare R2)
             </label>
             <MediaAttachmentUploader
-              subfolder="materials"
-              classId={activeClass.id}
-              value={attachments}
-              onChange={setAttachments}
+              attachments={media.attachments}
+              pendingFiles={media.pendingFiles}
+              onRemoveAttachment={media.removeAttachment}
+              onAddPendingFiles={media.addPendingFiles}
+              onRemovePendingFile={media.removePendingFile}
+              uploadStatuses={media.uploadStatuses}
+              uploadProgress={media.uploadProgress}
+              disabled={saving}
             />
           </div>
         )}
@@ -275,6 +315,6 @@ export function MaterialFormModal({
           <span>Sematkan (Pin) materi penting di atas</span>
         </label>
       </form>
-    </Modal>
+    </Sheet>
   );
 }

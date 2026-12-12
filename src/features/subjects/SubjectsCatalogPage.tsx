@@ -1,13 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { motion } from 'motion/react';
-import { BookOpen, CheckSquare, Compass, Search, Settings2, User } from 'lucide-react';
+import { BookOpen, CheckSquare, ChevronRight, Compass, Search, Settings2, User } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getSubjectIcon } from '@/lib/icons';
 import { useAuth } from '@/features/auth/AuthContext';
 import { EmptyState, SkeletonCard } from '@/components/ui/Primitives';
-import { EASE_OUT_EXPO } from '@/components/ui/MotionPrimitives';
 import type { Assignment, Material, Subject } from '@/types/database';
 
 export function SubjectsCatalogPage() {
@@ -110,30 +108,24 @@ export function SubjectsCatalogPage() {
         />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((subj, idx) => {
+          {filtered.map((subj) => {
             const Icon = getSubjectIcon(subj.icon);
             const matCount = materialCounts.get(subj.id) || 0;
             const taskCount = assignmentCounts.get(subj.id) || 0;
 
             return (
-              <motion.div
+              <Link
                 key={subj.id}
-                layout="position"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.24,
-                  delay: Math.min(idx * 0.025, 0.25),
-                  ease: EASE_OUT_EXPO,
-                }}
-                whileHover={{ y: -3 }}
-                whileTap={{ scale: 0.99 }}
+                to={`/mapel/${subj.slug}`}
+                className="group relative overflow-hidden flex flex-col justify-between h-full rounded-2xl border border-border-line bg-bg-surface hover:border-border-strong hover:shadow-sm p-5 shadow-2xs elz-card-hover"
               >
-                <Link
-                  to={`/mapel/${subj.slug}`}
-                  className="group flex flex-col justify-between h-full rounded-2xl border border-border-line bg-bg-surface hover:border-border-strong hover:shadow-sm p-5 transition-colors shadow-2xs space-y-4"
-                >
-                <div className="flex items-start gap-3.5">
+                {/* Colored Left Accent Rail */}
+                <span
+                  className="absolute left-0 top-0 bottom-0 w-1"
+                  style={{ backgroundColor: subj.color }}
+                />
+
+                <div className="pl-2 flex items-start gap-3.5">
                   <div
                     className="h-11 w-11 rounded-xl flex items-center justify-center shrink-0"
                     style={{
@@ -144,7 +136,7 @@ export function SubjectsCatalogPage() {
                     <Icon className="h-5 w-5" />
                   </div>
                   <div className="min-w-0">
-                    <h2 className="text-sm font-bold text-fg-primary group-hover:text-accent transition-colors line-clamp-2">
+                    <h2 className="text-[15px] font-bold text-fg-primary group-hover:text-accent transition-colors leading-snug line-clamp-2">
                       {subj.name}
                     </h2>
                     <div className="flex items-center gap-1.5 text-xs text-fg-muted mt-1 truncate">
@@ -156,18 +148,24 @@ export function SubjectsCatalogPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-border-line/70 text-xs text-fg-secondary">
-                  <span className="inline-flex items-center gap-1">
-                    <BookOpen className="h-3.5 w-3.5 text-fg-muted" />
-                    {matCount} Materi
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <CheckSquare className="h-3.5 w-3.5 text-fg-muted" />
-                    {taskCount} Tugas
+                <div className="pl-2 flex items-center justify-between gap-2 pt-3 mt-4 border-t border-border-line/70 text-xs text-fg-secondary">
+                  <div className="flex items-center gap-3">
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <BookOpen className="h-3.5 w-3.5 text-fg-muted" />
+                      <span className="tabular-nums">{matCount}</span> Materi
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <CheckSquare className="h-3.5 w-3.5 text-fg-muted" />
+                      <span className="tabular-nums">{taskCount}</span> Tugas
+                    </span>
+                  </div>
+
+                  <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-accent shrink-0">
+                    <span>Buka</span>
+                    <ChevronRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
                   </span>
                 </div>
-                </Link>
-              </motion.div>
+              </Link>
             );
           })}
         </div>

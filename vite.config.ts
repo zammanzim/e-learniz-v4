@@ -17,7 +17,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           vendor: ['react', 'react-dom', 'react-router-dom'],
-          motion: ['motion'],
           supabase: ['@supabase/supabase-js', '@tanstack/react-query'],
           katex: ['katex'],
         },

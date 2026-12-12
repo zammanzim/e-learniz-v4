@@ -5,22 +5,19 @@
 //   2. POST /auth/student-claim         -> Klaim pertama kali & pasang PIN/Password siswa
 //   3. POST /auth/student-update-secret -> Pasang / ganti / lepas PIN oleh siswa sendiri (wajib JWT)
 //   4. POST /admin/manage-user-auth     -> Reset PIN/Unlock siswa (class_admin/super_admin) & kelola auth staf
-//   5. POST /presign                    -> Presign PUT/DELETE Cloudflare R2 (folder v4/*)
-//   6. POST /r2/list                    -> Daftar objek R2 di prefix v4/ untuk Studio Admin StorageManager
+//   5. PUT  /r2/upload?path=v4/...      -> Upload streaming langsung ke R2 via native MEDIA_BUCKET binding
+//   6. POST /r2/delete                  -> Hapus objek R2 via native MEDIA_BUCKET binding
+//   7. POST /r2/list                    -> Daftar objek R2 di prefix v4/ untuk Studio Admin StorageManager
+//   8. POST /presign                    -> Presign S3 fallback (opsional jika R2_ACCESS_KEY/R2_SECRET_KEY diset)
 // ============================================================================
 
-export interface Env {
-  R2_ENDPOINT: string;
-  R2_BUCKET: string;
-  R2_REGION?: string;
-  PUBLIC_BASE_URL: string;
-  SUPABASE_URL: string;
-  SUPABASE_ANON_KEY: string;
-  SUPABASE_SERVICE_KEY: string;
-  R2_ACCESS_KEY: string;
-  R2_SECRET_KEY: string;
-  ALLOWED_ORIGIN?: string;
-}
+type WorkerEnv = Env & {
+  SUPABASE_SERVICE_KEY?: string;
+  R2_ACCESS_KEY?: string;
+  R2_SECRET_KEY?: string;
+};
+
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB per berkas
 
 interface V4UserRow {
   id: number;
@@ -59,7 +56,7 @@ const FORBIDDEN_MIMES = new Set([
 const STAFF_ROLES = new Set(['teacher', 'class_admin', 'super_admin']);
 const PRESIGN_EXPIRES_SECONDS = 120;
 
-function isOriginAllowed(origin: string, env: Env): boolean {
+function isOriginAllowed(origin: string, env: WorkerEnv): boolean {
   if (!origin || origin === 'null') return true;
   const list = String(env.ALLOWED_ORIGIN || '')
     .split(',')
@@ -73,7 +70,18 @@ function isOriginAllowed(origin: string, env: Env): boolean {
   } catch {
     return false;
   }
-  if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.pages.dev')) return true;
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '[::1]' ||
+    host.endsWith('.pages.dev') ||
+    /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)
+  ) {
+    return true;
+  }
 
   return list.some((allowed) => {
     try {
@@ -85,19 +93,19 @@ function isOriginAllowed(origin: string, env: Env): boolean {
   });
 }
 
-function corsHeaders(env: Env, req: Request): Record<string, string> {
+function corsHeaders(env: WorkerEnv, req: Request): Record<string, string> {
   const origin = req.headers.get('Origin') || '';
   const ok = isOriginAllowed(origin, env);
   return {
     'Access-Control-Allow-Origin': ok ? origin || '*' : '',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
 }
 
-function json(data: unknown, status: number, env: Env, req: Request): Response {
+function json(data: unknown, status: number, env: WorkerEnv, req: Request): Response {
   return new Response(JSON.stringify(data), {
     status,
     headers: { 'Content-Type': 'application/json', ...corsHeaders(env, req) },
@@ -118,12 +126,12 @@ async function sha256Hex(text: string): Promise<string> {
   return toHex(digest);
 }
 
-async function hmacBytes(keyBuf: Uint8Array, text: string): Promise<Uint8Array> {
+async function hmacBytes(keyBuf: BufferSource, text: string): Promise<Uint8Array<ArrayBuffer>> {
   const key = await crypto.subtle.importKey('raw', keyBuf, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text)));
 }
 
-async function signingKey(secret: string, dateStamp: string, region: string, service: string): Promise<Uint8Array> {
+async function signingKey(secret: string, dateStamp: string, region: string, service: string): Promise<Uint8Array<ArrayBuffer>> {
   const kDate = await hmacBytes(new TextEncoder().encode('AWS4' + secret), dateStamp);
   const kRegion = await hmacBytes(kDate, region);
   const kService = await hmacBytes(kRegion, service);
@@ -208,17 +216,17 @@ async function presignS3Url(opts: {
 // SUPABASE ADMIN REST & AUTH HELPERS
 // ────────────────────────────────────────────────────────────────────────────
 
-function supaServiceHeaders(env: Env, schema = 'v4'): Record<string, string> {
+function supaServiceHeaders(env: WorkerEnv, schema = 'v4'): Record<string, string> {
   return {
-    apikey: env.SUPABASE_SERVICE_KEY,
-    Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
+    apikey: env.SUPABASE_SERVICE_KEY || '',
+    Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY || ''}`,
     'Content-Type': 'application/json',
     'Accept-Profile': schema,
     'Content-Profile': schema,
   };
 }
 
-async function getCallerAuthUserId(env: Env, req: Request): Promise<string | null> {
+async function getCallerAuthUserId(env: WorkerEnv, req: Request): Promise<string | null> {
   const auth = req.headers.get('Authorization') || '';
   if (!auth.startsWith('Bearer ') || auth.length < 20) return null;
   try {
@@ -234,18 +242,41 @@ async function getCallerAuthUserId(env: Env, req: Request): Promise<string | nul
   }
 }
 
-async function fetchV4UserByFilter(env: Env, queryFilter: string): Promise<V4UserRow | null> {
+async function fetchV4UserByFilter(
+  env: WorkerEnv,
+  queryFilter: string,
+  callerAuthHeader?: string,
+): Promise<V4UserRow | null> {
   const base = env.SUPABASE_URL.replace(/\/$/, '');
+  const headers: Record<string, string> = env.SUPABASE_SERVICE_KEY
+    ? supaServiceHeaders(env, 'v4')
+    : {
+        apikey: env.SUPABASE_ANON_KEY,
+        Authorization: callerAuthHeader || `Bearer ${env.SUPABASE_ANON_KEY}`,
+        'Accept-Profile': 'v4',
+      };
   const res = await fetch(
     `${base}/rest/v1/users?${queryFilter}&select=id,auth_user_id,class_id,full_name,nickname,role,is_claimed,has_secret,is_active&limit=1`,
-    { headers: supaServiceHeaders(env, 'v4') },
+    { headers },
   );
   if (!res.ok) return null;
   const rows = (await res.json()) as V4UserRow[];
   return rows[0] || null;
 }
 
-async function patchV4User(env: Env, userId: number, patch: Record<string, unknown>): Promise<boolean> {
+async function getAuthenticatedCaller(
+  env: WorkerEnv,
+  req: Request,
+): Promise<{ authUserId: string; caller: V4UserRow } | null> {
+  const authHeader = req.headers.get('Authorization') || '';
+  const authUserId = await getCallerAuthUserId(env, req);
+  if (!authUserId) return null;
+  const caller = await fetchV4UserByFilter(env, `auth_user_id=eq.${authUserId}`, authHeader);
+  if (!caller || !caller.is_active) return null;
+  return { authUserId, caller };
+}
+
+async function patchV4User(env: WorkerEnv, userId: number, patch: Record<string, unknown>): Promise<boolean> {
   const base = env.SUPABASE_URL.replace(/\/$/, '');
   const res = await fetch(`${base}/rest/v1/users?id=eq.${userId}`, {
     method: 'PATCH',
@@ -260,15 +291,16 @@ async function patchV4User(env: Env, userId: number, patch: Record<string, unkno
  * dan set password-nya ke targetPassword. Mengembalikan auth_user_id.
  */
 async function ensureStudentAuthAccount(
-  env: Env,
+  env: WorkerEnv,
   student: V4UserRow,
   targetPassword: string,
 ): Promise<{ authUserId: string; email: string }> {
   const base = env.SUPABASE_URL.replace(/\/$/, '');
   const email = studentInternalEmail(student.id);
+  const serviceKey = env.SUPABASE_SERVICE_KEY || '';
   const adminHeaders = {
-    apikey: env.SUPABASE_SERVICE_KEY,
-    Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
     'Content-Type': 'application/json',
   };
 
@@ -326,7 +358,7 @@ async function ensureStudentAuthAccount(
   throw new Error('Gagal menyiapkan akun autentikasi siswa di server.');
 }
 
-async function signInWithEmailPassword(env: Env, email: string, password: string) {
+async function signInWithEmailPassword(env: WorkerEnv, email: string, password: string) {
   const base = env.SUPABASE_URL.replace(/\/$/, '');
   const res = await fetch(`${base}/auth/v1/token?grant_type=password`, {
     method: 'POST',
@@ -399,7 +431,11 @@ function validateV4MediaPath(
 // ROUTE HANDLERS
 // ────────────────────────────────────────────────────────────────────────────
 
-async function handleStudentOpen(req: Request, env: Env): Promise<Response> {
+async function handleStudentOpen(req: Request, env: WorkerEnv): Promise<Response> {
+  const serviceKey = env.SUPABASE_SERVICE_KEY;
+  if (!serviceKey) {
+    return json({ error: 'Konfigurasi SUPABASE_SERVICE_KEY di Worker belum lengkap.' }, 500, env, req);
+  }
   const body = (await req.json().catch(() => null)) as { userId?: number; skipSecret?: boolean } | null;
   const userId = Number(body?.userId);
   if (!Number.isInteger(userId) || userId <= 0) {
@@ -417,8 +453,20 @@ async function handleStudentOpen(req: Request, env: Env): Promise<Response> {
     return json({ error: 'Akun ini dilindungi PIN/Password. Silakan masukkan PIN/Password kamu.' }, 403, env, req);
   }
 
-  const internalPw = await deriveOpenStudentPassword(env.SUPABASE_SERVICE_KEY, student.id);
-  const { email } = await ensureStudentAuthAccount(env, student, internalPw);
+  const internalPw = await deriveOpenStudentPassword(serviceKey, student.id);
+  const email = studentInternalEmail(student.id);
+
+  // Fast-path: jika akun auth sudah terdaftar & claimed tanpa PIN, langsung terbitkan token tanpa PUT admin ulang
+  if (student.auth_user_id && student.is_claimed) {
+    try {
+      const session = await signInWithEmailPassword(env, email, internalPw);
+      return json({ session }, 200, env, req);
+    } catch {
+      // Fallback ke ensureStudentAuthAccount jika password belum tersinkron
+    }
+  }
+
+  await ensureStudentAuthAccount(env, student, internalPw);
 
   if (body?.skipSecret && !student.is_claimed) {
     await patchV4User(env, student.id, { is_claimed: true, has_secret: false });
@@ -428,7 +476,10 @@ async function handleStudentOpen(req: Request, env: Env): Promise<Response> {
   return json({ session }, 200, env, req);
 }
 
-async function handleStudentClaim(req: Request, env: Env): Promise<Response> {
+async function handleStudentClaim(req: Request, env: WorkerEnv): Promise<Response> {
+  if (!env.SUPABASE_SERVICE_KEY) {
+    return json({ error: 'Konfigurasi SUPABASE_SERVICE_KEY di Worker belum lengkap.' }, 500, env, req);
+  }
   const body = (await req.json().catch(() => null)) as { userId?: number; secret?: string } | null;
   const userId = Number(body?.userId);
   const rawSecret = String(body?.secret || '').trim();
@@ -456,7 +507,11 @@ async function handleStudentClaim(req: Request, env: Env): Promise<Response> {
   return json({ session }, 200, env, req);
 }
 
-async function handleStudentUpdateSecret(req: Request, env: Env): Promise<Response> {
+async function handleStudentUpdateSecret(req: Request, env: WorkerEnv): Promise<Response> {
+  const serviceKey = env.SUPABASE_SERVICE_KEY;
+  if (!serviceKey) {
+    return json({ error: 'Konfigurasi SUPABASE_SERVICE_KEY di Worker belum lengkap.' }, 500, env, req);
+  }
   const callerAuthId = await getCallerAuthUserId(env, req);
   if (!callerAuthId) {
     return json({ error: 'Sesi login tidak valid. Silakan masuk ulang.' }, 401, env, req);
@@ -469,7 +524,7 @@ async function handleStudentUpdateSecret(req: Request, env: Env): Promise<Respon
 
   const body = (await req.json().catch(() => null)) as { mode?: 'set' | 'remove'; newSecret?: string } | null;
   if (body?.mode === 'remove') {
-    const openPw = await deriveOpenStudentPassword(env.SUPABASE_SERVICE_KEY, caller.id);
+    const openPw = await deriveOpenStudentPassword(serviceKey, caller.id);
     const { email } = await ensureStudentAuthAccount(env, caller, openPw);
     await patchV4User(env, caller.id, { is_claimed: true, has_secret: false });
     const session = await signInWithEmailPassword(env, email, openPw);
@@ -488,7 +543,11 @@ async function handleStudentUpdateSecret(req: Request, env: Env): Promise<Respon
   return json({ session, has_secret: true }, 200, env, req);
 }
 
-async function handleAdminManageUserAuth(req: Request, env: Env): Promise<Response> {
+async function handleAdminManageUserAuth(req: Request, env: WorkerEnv): Promise<Response> {
+  const serviceKey = env.SUPABASE_SERVICE_KEY;
+  if (!serviceKey) {
+    return json({ error: 'Konfigurasi SUPABASE_SERVICE_KEY di Worker belum lengkap.' }, 500, env, req);
+  }
   const callerAuthId = await getCallerAuthUserId(env, req);
   if (!callerAuthId) {
     return json({ error: 'Belum login sebagai admin.' }, 401, env, req);
@@ -516,7 +575,7 @@ async function handleAdminManageUserAuth(req: Request, env: Env): Promise<Respon
       return json({ error: 'Tidak bisa mereset siswa dari kelas lain.' }, 403, env, req);
     }
 
-    const openPw = await deriveOpenStudentPassword(env.SUPABASE_SERVICE_KEY, target.id);
+    const openPw = await deriveOpenStudentPassword(serviceKey, target.id);
     await ensureStudentAuthAccount(env, target, openPw);
     await patchV4User(env, target.id, { is_claimed: false, has_secret: false });
     return json({ ok: true }, 200, env, req);
@@ -540,8 +599,8 @@ async function handleAdminManageUserAuth(req: Request, env: Env): Promise<Respon
 
     const base = env.SUPABASE_URL.replace(/\/$/, '');
     const adminHeaders = {
-      apikey: env.SUPABASE_SERVICE_KEY,
-      Authorization: `Bearer ${env.SUPABASE_SERVICE_KEY}`,
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
       'Content-Type': 'application/json',
     };
 
@@ -576,15 +635,105 @@ async function handleAdminManageUserAuth(req: Request, env: Env): Promise<Respon
   return json({ error: 'Aksi admin tidak dikenal.' }, 400, env, req);
 }
 
-async function handlePresign(req: Request, env: Env): Promise<Response> {
-  const callerAuthId = await getCallerAuthUserId(env, req);
-  if (!callerAuthId) {
+async function handleR2Upload(req: Request, env: WorkerEnv): Promise<Response> {
+  if (!env.MEDIA_BUCKET) {
+    return json({ error: 'Binding R2 MEDIA_BUCKET di Worker belum dikonfigurasi.' }, 500, env, req);
+  }
+
+  const auth = await getAuthenticatedCaller(env, req);
+  if (!auth) {
     return json({ error: 'Wajib login terlebih dahulu.' }, 401, env, req);
   }
 
-  const caller = await fetchV4UserByFilter(env, `auth_user_id=eq.${callerAuthId}`);
-  if (!caller || !caller.is_active) {
-    return json({ error: 'Profil pengguna tidak ditemukan.' }, 403, env, req);
+  const url = new URL(req.url);
+  const path = String(url.searchParams.get('path') || '').replace(/^\/+/, '');
+  const check = validateV4MediaPath(path, auth.caller);
+  if (!check.ok) {
+    return json({ error: check.reason || 'Path tidak diizinkan.' }, 403, env, req);
+  }
+
+  const contentType = (req.headers.get('Content-Type') || 'application/octet-stream')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const ext = (path.split('.').pop() || '').toLowerCase();
+  if (FORBIDDEN_EXTENSIONS.has(ext) || FORBIDDEN_MIMES.has(contentType)) {
+    return json({ error: `Berkas .${ext} ditolak demi keamanan sistem.` }, 400, env, req);
+  }
+
+  const contentLength = Number(req.headers.get('Content-Length') || '0');
+  if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_BYTES) {
+    return json({ error: 'Ukuran berkas melebihi batas maksimal 25 MB.' }, 413, env, req);
+  }
+
+  if (!req.body) {
+    return json({ error: 'Isi berkas kosong.' }, 400, env, req);
+  }
+
+  const uploaded = await env.MEDIA_BUCKET.put(path, req.body, {
+    httpMetadata: {
+      contentType,
+      cacheControl: 'public, max-age=31536000, immutable',
+    },
+    customMetadata: {
+      uploadedBy: String(auth.caller.id),
+    },
+  });
+
+  if (uploaded && uploaded.size > MAX_UPLOAD_BYTES) {
+    await env.MEDIA_BUCKET.delete(path);
+    return json({ error: 'Ukuran berkas melebihi batas maksimal 25 MB.' }, 413, env, req);
+  }
+
+  const publicUrl = `${env.PUBLIC_BASE_URL.replace(/\/$/, '')}/${encodeKey(path)}`;
+  return json(
+    {
+      ok: true,
+      path,
+      publicUrl,
+      size: uploaded?.size ?? contentLength,
+      etag: uploaded?.httpEtag ?? '',
+    },
+    200,
+    env,
+    req,
+  );
+}
+
+async function handleR2Delete(req: Request, env: WorkerEnv): Promise<Response> {
+  if (!env.MEDIA_BUCKET) {
+    return json({ error: 'Binding R2 MEDIA_BUCKET di Worker belum dikonfigurasi.' }, 500, env, req);
+  }
+
+  const auth = await getAuthenticatedCaller(env, req);
+  if (!auth) {
+    return json({ error: 'Wajib login terlebih dahulu.' }, 401, env, req);
+  }
+
+  const body = (await req.json().catch(() => null)) as { path?: string } | null;
+  const path = String(body?.path || '').replace(/^\/+/, '');
+  const check = validateV4MediaPath(path, auth.caller);
+  if (!check.ok) {
+    return json({ error: check.reason || 'Path tidak diizinkan.' }, 403, env, req);
+  }
+
+  await env.MEDIA_BUCKET.delete(path);
+  return json({ ok: true, path }, 200, env, req);
+}
+
+async function handlePresign(req: Request, env: WorkerEnv): Promise<Response> {
+  if (!env.R2_ENDPOINT || !env.R2_BUCKET || !env.R2_ACCESS_KEY || !env.R2_SECRET_KEY) {
+    return json(
+      { error: 'Endpoint /presign membutuhkan secret S3 R2. Gunakan /r2/upload dan /r2/delete.' },
+      501,
+      env,
+      req,
+    );
+  }
+
+  const auth = await getAuthenticatedCaller(env, req);
+  if (!auth) {
+    return json({ error: 'Wajib login terlebih dahulu.' }, 401, env, req);
   }
 
   const body = (await req.json().catch(() => null)) as {
@@ -595,7 +744,7 @@ async function handlePresign(req: Request, env: Env): Promise<Response> {
 
   const op = body?.op === 'delete' ? 'delete' : 'put';
   const path = String(body?.path || '').replace(/^\/+/, '');
-  const check = validateV4MediaPath(path, caller);
+  const check = validateV4MediaPath(path, auth.caller);
   if (!check.ok) {
     return json({ error: check.reason || 'Path tidak diizinkan.' }, 403, env, req);
   }
@@ -635,18 +784,49 @@ async function handlePresign(req: Request, env: Env): Promise<Response> {
   return json({ url: signed, method: 'DELETE', path, expiresIn: PRESIGN_EXPIRES_SECONDS }, 200, env, req);
 }
 
-async function handleR2List(req: Request, env: Env): Promise<Response> {
-  const callerAuthId = await getCallerAuthUserId(env, req);
-  if (!callerAuthId) return json({ error: 'Wajib login sebagai admin.' }, 401, env, req);
+async function handleR2List(req: Request, env: WorkerEnv): Promise<Response> {
+  const auth = await getAuthenticatedCaller(env, req);
+  if (!auth) return json({ error: 'Wajib login sebagai admin.' }, 401, env, req);
 
-  const caller = await fetchV4UserByFilter(env, `auth_user_id=eq.${callerAuthId}`);
-  if (!caller || (caller.role !== 'super_admin' && caller.role !== 'class_admin')) {
+  const caller = auth.caller;
+  if (caller.role !== 'super_admin' && caller.role !== 'class_admin') {
     return json({ error: 'Hanya admin yang dapat melihat daftar storage R2.' }, 403, env, req);
   }
 
   const body = (await req.json().catch(() => null)) as { prefix?: string } | null;
   let prefix = String(body?.prefix || 'v4/').replace(/^\/+/, '');
   if (!prefix.startsWith('v4/')) prefix = 'v4/';
+
+  const pubBase = env.PUBLIC_BASE_URL.replace(/\/$/, '');
+  const items: Array<{ key: string; size: number; lastModified: string; publicUrl: string }> = [];
+
+  if (env.MEDIA_BUCKET) {
+    let cursor: string | undefined;
+    for (let page = 0; page < 4; page++) {
+      const listed = await env.MEDIA_BUCKET.list({ prefix, limit: 500, cursor });
+      for (const obj of listed.objects) {
+        if (caller.role === 'class_admin') {
+          const parts = obj.key.split('/');
+          const subfolder = parts[1];
+          const scopeId = Number(parts[2]);
+          if (subfolder !== 'avatars' && scopeId !== caller.class_id) continue;
+        }
+        items.push({
+          key: obj.key,
+          size: obj.size,
+          lastModified: obj.uploaded.toISOString(),
+          publicUrl: `${pubBase}/${encodeKey(obj.key)}`,
+        });
+      }
+      if (!listed.truncated) break;
+      cursor = listed.cursor;
+    }
+    return json({ items }, 200, env, req);
+  }
+
+  if (!env.R2_ENDPOINT || !env.R2_BUCKET || !env.R2_ACCESS_KEY || !env.R2_SECRET_KEY) {
+    return json({ error: 'Konfigurasi R2 di Worker belum lengkap.' }, 500, env, req);
+  }
 
   const listUrl = await presignS3Url({
     method: 'GET',
@@ -665,10 +845,8 @@ async function handleR2List(req: Request, env: Env): Promise<Response> {
   }
 
   const xml = await r2Res.text();
-  const items: Array<{ key: string; size: number; lastModified: string; publicUrl: string }> = [];
   const blockRegex = /<Contents>([\s\S]*?)<\/Contents>/g;
   let match: RegExpExecArray | null;
-  const pubBase = env.PUBLIC_BASE_URL.replace(/\/$/, '');
 
   while ((match = blockRegex.exec(xml)) !== null) {
     const block = match[1];
@@ -676,7 +854,6 @@ async function handleR2List(req: Request, env: Env): Promise<Response> {
     const size = Number(block.match(/<Size>(\d+)<\/Size>/)?.[1] || '0');
     const lastModified = block.match(/<LastModified>([\s\S]*?)<\/LastModified>/)?.[1] || '';
     if (key) {
-      // Filter untuk class_admin: hanya tampilkan berkas milik kelasnya sendiri
       if (caller.role === 'class_admin') {
         const parts = key.split('/');
         const subfolder = parts[1];
@@ -696,36 +873,39 @@ async function handleR2List(req: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: WorkerEnv): Promise<Response> {
     if (req.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(env, req) });
     }
 
-    if (req.method !== 'POST') {
-      return json({ error: 'Gunakan metode POST.' }, 405, env, req);
-    }
-
-    if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !env.SUPABASE_SERVICE_KEY) {
-      return json({ error: 'Konfigurasi SUPABASE_SERVICE_KEY di Worker belum lengkap.' }, 500, env, req);
+    if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+      return json({ error: 'Konfigurasi Supabase di Worker belum lengkap.' }, 500, env, req);
     }
 
     const pathname = new URL(req.url).pathname;
     try {
+      if (req.method === 'PUT' && pathname === '/r2/upload') {
+        return await handleR2Upload(req, env);
+      }
+
+      if (req.method !== 'POST') {
+        return json({ error: 'Metode HTTP tidak didukung untuk endpoint ini.' }, 405, env, req);
+      }
+
+      if (pathname === '/r2/delete') return await handleR2Delete(req, env);
+      if (pathname === '/r2/list') return await handleR2List(req, env);
+      if (pathname === '/presign') return await handlePresign(req, env);
+
       if (pathname === '/auth/student-open') return await handleStudentOpen(req, env);
       if (pathname === '/auth/student-claim') return await handleStudentClaim(req, env);
       if (pathname === '/auth/student-update-secret') return await handleStudentUpdateSecret(req, env);
       if (pathname === '/admin/manage-user-auth') return await handleAdminManageUserAuth(req, env);
 
-      if (!env.R2_ENDPOINT || !env.R2_BUCKET || !env.R2_ACCESS_KEY || !env.R2_SECRET_KEY) {
-        return json({ error: 'Konfigurasi secret R2 di Worker belum lengkap.' }, 500, env, req);
-      }
-      if (pathname === '/presign') return await handlePresign(req, env);
-      if (pathname === '/r2/list') return await handleR2List(req, env);
-
       return json({ error: `Endpoint ${pathname} tidak ditemukan.` }, 404, env, req);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Terjadi kesalahan internal pada Worker.';
+      console.error(JSON.stringify({ message: 'worker_error', method: req.method, path: pathname, error: msg }));
       return json({ error: msg }, 500, env, req);
     }
   },
-};
+} satisfies ExportedHandler<WorkerEnv>;

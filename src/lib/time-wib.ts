@@ -128,15 +128,140 @@ export function formatWibDateTime(iso: string | null | undefined, locale: 'id' |
   if (!iso) return '-';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '-';
-  return new Intl.DateTimeFormat(locale === 'id' ? 'id-ID' : 'en-US', {
+  const datePart = new Intl.DateTimeFormat(locale === 'id' ? 'id-ID' : 'en-US', {
     timeZone: ENV.TIMEZONE,
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
   }).format(d);
+  const p = getNowWibParts(d);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${datePart}, ${pad(p.hour)}:${pad(p.minute)} WIB`;
+}
+
+export function formatWibLiveHeader(date = new Date(), locale: 'id' | 'en' = 'id'): {
+  hhmm: string;
+  seconds: string;
+  dateLabel: string;
+  weekday: number;
+} {
+  const p = getNowWibParts(date);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const dateLabel = new Intl.DateTimeFormat(locale === 'id' ? 'id-ID' : 'en-US', {
+    timeZone: ENV.TIMEZONE,
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(date);
+
+  return {
+    hhmm: `${pad(p.hour)}:${pad(p.minute)}`,
+    seconds: pad(date.getSeconds()),
+    dateLabel,
+    weekday: p.weekday,
+  };
+}
+
+export function formatRelativeWibTime(
+  iso: string | null | undefined,
+  locale: 'id' | 'en' = 'id',
+): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffSec = Math.floor((Date.now() - d.getTime()) / 1000);
+  if (diffSec < 60) return locale === 'id' ? 'Baru saja' : 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return locale === 'id' ? `${diffMin} mnt lalu` : `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return locale === 'id' ? `${diffHr} jam lalu` : `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay === 1) return locale === 'id' ? 'Kemarin' : 'Yesterday';
+  if (diffDay < 7) return locale === 'id' ? `${diffDay} hari lalu` : `${diffDay}d ago`;
+  return '';
+}
+
+export function formatDurationCompact(minutes: number | null, locale: 'id' | 'en' = 'id'): string {
+  if (!minutes || minutes <= 0) return '';
+  if (minutes < 60) return locale === 'id' ? `${minutes} mnt` : `${minutes}m`;
+  const h = Math.floor(minutes / 60);
+  const rem = minutes % 60;
+  if (rem === 0) return locale === 'id' ? `${h} jam` : `${h}h`;
+  return locale === 'id' ? `${h}j ${rem}m` : `${h}h ${rem}m`;
+}
+
+export type PeriodTimeState = 'past' | 'active' | 'upcoming' | 'other_day';
+
+export function getPeriodTimeMeta(
+  timeStart: string,
+  timeEnd: string,
+  selectedWeekday: number,
+  now = new Date(),
+): {
+  state: PeriodTimeState;
+  startMinutes: number | null;
+  endMinutes: number | null;
+  durationMinutes: number | null;
+  progressPercent: number;
+  remainingMinutes: number | null;
+  startsInMinutes: number | null;
+} {
+  const start = parseTimeMinutes(timeStart);
+  const end = parseTimeMinutes(timeEnd);
+  const durationMinutes = start !== null && end !== null && end > start ? end - start : null;
+  const wib = getNowWibParts(now);
+
+  if (wib.weekday !== selectedWeekday || start === null) {
+    return {
+      state: 'other_day',
+      startMinutes: start,
+      endMinutes: end,
+      durationMinutes,
+      progressPercent: 0,
+      remainingMinutes: null,
+      startsInMinutes: null,
+    };
+  }
+
+  const current = wib.hour * 60 + wib.minute;
+  const effectiveEnd = end !== null && end > start ? end : start + 45;
+
+  if (current >= effectiveEnd) {
+    return {
+      state: 'past',
+      startMinutes: start,
+      endMinutes: end,
+      durationMinutes,
+      progressPercent: 100,
+      remainingMinutes: 0,
+      startsInMinutes: null,
+    };
+  }
+
+  if (current >= start && current < effectiveEnd) {
+    const total = Math.max(1, effectiveEnd - start);
+    const elapsed = current - start;
+    return {
+      state: 'active',
+      startMinutes: start,
+      endMinutes: end,
+      durationMinutes,
+      progressPercent: Math.min(100, Math.max(4, Math.round((elapsed / total) * 100))),
+      remainingMinutes: Math.max(1, effectiveEnd - current),
+      startsInMinutes: 0,
+    };
+  }
+
+  return {
+    state: 'upcoming',
+    startMinutes: start,
+    endMinutes: end,
+    durationMinutes,
+    progressPercent: 0,
+    remainingMinutes: null,
+    startsInMinutes: start - current,
+  };
 }
 
 export function formatWibTimeOnly(iso: string | null | undefined): string {

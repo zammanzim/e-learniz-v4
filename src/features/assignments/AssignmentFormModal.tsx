@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { CheckSquare } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import {
   fromWibDatetimeLocalInput,
@@ -6,18 +7,20 @@ import {
 } from '@/lib/time-wib';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useToast } from '@/components/ui/ToastContext';
-import { Modal } from '@/components/ui/Modal';
+import { Sheet } from '@/components/ui/Sheet';
 import { Button } from '@/components/ui/Primitives';
 import {
   normalizeEditorContentToHtml,
   RichContentEditor,
 } from '@/components/editor/RichContentEditor';
-import { MediaAttachmentUploader } from '@/components/media/MediaAttachmentUploader';
+import {
+  MediaAttachmentUploader,
+  useDeferredMediaAttachments,
+} from '@/components/media/MediaAttachmentUploader';
 import type {
   Assignment,
   AssignmentType,
   Material,
-  MediaAttachment,
   Subject,
 } from '@/types/database';
 
@@ -50,12 +53,16 @@ export function AssignmentFormModal({
   const [contentRaw, setContentRaw] = useState('');
   const [submissionNote, setSubmissionNote] = useState('');
   const [dueLocal, setDueLocal] = useState('');
-  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const [isPinned, setIsPinned] = useState(false);
   const [saving, setSaving] = useState(false);
+  const media = useDeferredMediaAttachments();
+  const resetMedia = media.reset;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      resetMedia([]);
+      return;
+    }
     if (editingAssignment) {
       setSubjectId(editingAssignment.subject_id);
       setMaterialId(editingAssignment.material_id ?? '');
@@ -64,32 +71,50 @@ export function AssignmentFormModal({
       setContentRaw(editingAssignment.content_html || '');
       setSubmissionNote(editingAssignment.submission_note || '');
       setDueLocal(toWibDatetimeLocalInput(editingAssignment.due_at));
-      setAttachments(editingAssignment.attachments || []);
+      resetMedia(editingAssignment.attachments || []);
       setIsPinned(editingAssignment.is_pinned);
     } else {
-      setSubjectId(defaultSubjectId || subjects[0]?.id || 0);
+      setSubjectId(defaultSubjectId || 0);
       setMaterialId('');
       setTaskType('individual');
       setTitle('');
       setContentRaw('');
       setSubmissionNote('');
       setDueLocal('');
-      setAttachments([]);
+      resetMedia([]);
       setIsPinned(false);
     }
-  }, [open, editingAssignment, defaultSubjectId, subjects]);
+  }, [open, editingAssignment, defaultSubjectId, resetMedia]);
+
+  useEffect(() => {
+    if (open && !editingAssignment && subjectId === 0 && subjects.length > 0) {
+      setSubjectId(defaultSubjectId || subjects[0].id);
+    }
+  }, [open, editingAssignment, subjectId, defaultSubjectId, subjects]);
+
+  function handleSafeClose() {
+    if (saving) return;
+    onClose();
+  }
 
   const subjectMaterials = materials.filter((m) => m.subject_id === subjectId);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeClass || !subjectId || !title.trim()) {
-      toast('Pilih mata pelajaran dan isi judul tugas.', 'error');
+    if (!activeClass || !subjectId || !title.trim() || saving) {
+      if (!saving) toast('Pilih mata pelajaran dan isi judul tugas.', 'error');
       return;
     }
 
     setSaving(true);
+    let newlyUploadedPaths: string[] = [];
     try {
+      const { finalAttachments, uploadedPaths } = await media.uploadPending(
+        'assignments',
+        activeClass.id,
+      );
+      newlyUploadedPaths = uploadedPaths;
+
       const html = normalizeEditorContentToHtml(contentRaw);
       const payload = {
         class_id: activeClass.id,
@@ -100,7 +125,7 @@ export function AssignmentFormModal({
         title: title.trim(),
         content_html: html,
         submission_note: submissionNote.trim(),
-        attachments,
+        attachments: finalAttachments,
         due_at: fromWibDatetimeLocalInput(dueLocal),
         is_pinned: isPinned,
       };
@@ -118,9 +143,11 @@ export function AssignmentFormModal({
         toast('Tugas baru berhasil ditambahkan.', 'success');
       }
 
+      await media.finalizeAfterDbSave();
       onSaved();
       onClose();
     } catch (err) {
+      await media.rollbackUploaded(newlyUploadedPaths);
       toast(err instanceof Error ? err.message : 'Gagal menyimpan tugas.', 'error');
     } finally {
       setSaving(false);
@@ -128,15 +155,18 @@ export function AssignmentFormModal({
   }
 
   return (
-    <Modal
+    <Sheet
       open={open}
-      onClose={onClose}
+      onClose={handleSafeClose}
       title={editingAssignment ? 'Edit Tugas Kelas' : 'Tambah Tugas Baru'}
       subtitle={activeClass?.name}
-      size="xl"
+      icon={CheckSquare}
+      badge={editingAssignment ? 'Edit' : 'Baru'}
+      showShortcutHint
+      size="wide"
       footer={
         <>
-          <Button variant="secondary" size="sm" onClick={onClose}>
+          <Button variant="secondary" size="sm" disabled={saving} onClick={handleSafeClose}>
             Batal
           </Button>
           <Button
@@ -144,7 +174,13 @@ export function AssignmentFormModal({
             disabled={saving || !title.trim() || !subjectId}
             onClick={(e) => void handleSubmit(e)}
           >
-            {saving ? 'Menyimpan...' : editingAssignment ? 'Simpan Perubahan' : 'Terbitkan Tugas'}
+            {media.uploadProgress
+              ? `Mengunggah ${media.uploadProgress.current}/${media.uploadProgress.total}...`
+              : saving
+                ? 'Menyimpan...'
+                : editingAssignment
+                  ? 'Simpan Perubahan'
+                  : 'Terbitkan Tugas'}
           </Button>
         </>
       }
@@ -269,10 +305,14 @@ export function AssignmentFormModal({
               Lampiran Soal / Contoh (Cloudflare R2)
             </label>
             <MediaAttachmentUploader
-              subfolder="assignments"
-              classId={activeClass.id}
-              value={attachments}
-              onChange={setAttachments}
+              attachments={media.attachments}
+              pendingFiles={media.pendingFiles}
+              onRemoveAttachment={media.removeAttachment}
+              onAddPendingFiles={media.addPendingFiles}
+              onRemovePendingFile={media.removePendingFile}
+              uploadStatuses={media.uploadStatuses}
+              uploadProgress={media.uploadProgress}
+              disabled={saving}
             />
           </div>
         )}
@@ -287,6 +327,6 @@ export function AssignmentFormModal({
           <span>Sematkan (Pin) tugas di urutan teratas</span>
         </label>
       </form>
-    </Modal>
+    </Sheet>
   );
 }

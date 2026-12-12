@@ -1,13 +1,24 @@
 import React, { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  CheckSquare,
+  Lock,
+  Pencil,
+  Plus,
+  Trash2,
+  Unlock,
+} from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { getSubjectIcon, SUBJECT_ICON_OPTIONS } from '@/lib/icons';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useToast } from '@/components/ui/ToastContext';
 import { Modal } from '@/components/ui/Modal';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { Button, SkeletonCard } from '@/components/ui/Primitives';
-import type { Subject } from '@/types/database';
+import type { Assignment, Material, Subject } from '@/types/database';
 
 function slugifySubject(input: string): string {
   return (
@@ -34,21 +45,58 @@ export function SubjectsManager() {
   const [icon, setIcon] = useState('book-open');
   const [color, setColor] = useState('#2563eb');
   const [displayOrder, setDisplayOrder] = useState(1);
+  const [isLocked, setIsLocked] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [reordering, setReordering] = useState(false);
 
-  const { data: subjects = [], isLoading } = useQuery({
-    queryKey: ['admin-subjects', classId],
+  const [deleteTarget, setDeleteTarget] = useState<Subject | null>(null);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ['admin-subjects-v2', classId],
     enabled: Boolean(classId),
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('subjects')
-        .select('*')
-        .eq('class_id', classId!)
-        .order('display_order', { ascending: true });
-      if (error) throw error;
-      return (data || []) as Subject[];
+      const [subjectsRes, materialsRes, assignmentsRes] = await Promise.all([
+        supabase
+          .from('subjects')
+          .select('*')
+          .eq('class_id', classId!)
+          .order('display_order', { ascending: true })
+          .order('id', { ascending: true }),
+        supabase.from('materials').select('id, subject_id').eq('class_id', classId!),
+        supabase.from('assignments').select('id, subject_id').eq('class_id', classId!),
+      ]);
+      if (subjectsRes.error) throw subjectsRes.error;
+
+      const materialCounts = new Map<number, number>();
+      ((materialsRes.data || []) as Pick<Material, 'subject_id'>[]).forEach((m) => {
+        materialCounts.set(m.subject_id, (materialCounts.get(m.subject_id) || 0) + 1);
+      });
+
+      const assignmentCounts = new Map<number, number>();
+      ((assignmentsRes.data || []) as Pick<Assignment, 'subject_id'>[]).forEach((a) => {
+        assignmentCounts.set(a.subject_id, (assignmentCounts.get(a.subject_id) || 0) + 1);
+      });
+
+      return {
+        subjects: (subjectsRes.data || []) as Subject[],
+        materialCounts,
+        assignmentCounts,
+      };
     },
   });
+
+  const subjects = data?.subjects || [];
+  const materialCounts = data?.materialCounts || new Map<number, number>();
+  const assignmentCounts = data?.assignmentCounts || new Map<number, number>();
+
+  const invalidateSubjects = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['admin-subjects-v2', classId] }),
+      queryClient.invalidateQueries({ queryKey: ['subjects', classId] }),
+      queryClient.invalidateQueries({ queryKey: ['subjects-catalog', classId] }),
+      queryClient.invalidateQueries({ queryKey: ['admin-overview-v2', classId] }),
+    ]);
+  };
 
   function openCreate() {
     setEditing(null);
@@ -59,6 +107,7 @@ export function SubjectsManager() {
     setIcon('book-open');
     setColor('#2563eb');
     setDisplayOrder(subjects.length + 1);
+    setIsLocked(false);
     setFormOpen(true);
   }
 
@@ -71,6 +120,7 @@ export function SubjectsManager() {
     setIcon(s.icon);
     setColor(s.color);
     setDisplayOrder(s.display_order);
+    setIsLocked(s.is_locked);
     setFormOpen(true);
   }
 
@@ -89,6 +139,7 @@ export function SubjectsManager() {
         icon,
         color,
         display_order: Number(displayOrder) || 1,
+        is_locked: isLocked,
       };
 
       if (editing) {
@@ -102,8 +153,7 @@ export function SubjectsManager() {
       }
 
       setFormOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ['admin-subjects', classId] });
-      await queryClient.invalidateQueries({ queryKey: ['subjects', classId] });
+      await invalidateSubjects();
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Gagal menyimpan mata pelajaran.', 'error');
     } finally {
@@ -111,33 +161,76 @@ export function SubjectsManager() {
     }
   }
 
-  async function handleDelete(s: Subject) {
-    if (
-      !window.confirm(
-        `Hapus mata pelajaran "${s.name}"? Semua materi dan tugas di mapel ini akan ikut terhapus!`,
-      )
-    ) {
+  async function handleSwapOrder(idx: number, dir: -1 | 1) {
+    const targetIdx = idx + dir;
+    if (reordering || targetIdx < 0 || targetIdx >= subjects.length) return;
+    setReordering(true);
+    try {
+      const reordered = [...subjects];
+      const [moved] = reordered.splice(idx, 1);
+      reordered.splice(targetIdx, 0, moved);
+
+      // Normalisasi urutan agar selalu rapi 1..N tanpa bentrok angka sama
+      const updates = reordered.map((subj, i) => ({
+        id: subj.id,
+        nextOrder: i + 1,
+        prevOrder: subj.display_order,
+      }));
+      const changed = updates.filter((u) => u.nextOrder !== u.prevOrder);
+
+      await Promise.all(
+        changed.map((u) =>
+          supabase
+            .from('subjects')
+            .update({ display_order: u.nextOrder })
+            .eq('id', u.id),
+        ),
+      );
+      await invalidateSubjects();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Gagal mengubah urutan mapel.', 'error');
+    } finally {
+      setReordering(false);
+    }
+  }
+
+  async function handleToggleLock(s: Subject) {
+    const nextLocked = !s.is_locked;
+    const { error } = await supabase
+      .from('subjects')
+      .update({ is_locked: nextLocked })
+      .eq('id', s.id);
+    if (error) {
+      toast(error.message, 'error');
       return;
     }
-    const { error } = await supabase.from('subjects').delete().eq('id', s.id);
+    toast(
+      nextLocked ? `Mapel "${s.name}" dikunci.` : `Kunci mapel "${s.name}" dibuka.`,
+      'info',
+    );
+    await invalidateSubjects();
+  }
+
+  async function confirmDeleteSubject() {
+    if (!deleteTarget) return;
+    const { error } = await supabase.from('subjects').delete().eq('id', deleteTarget.id);
     if (error) {
       toast(error.message, 'error');
       return;
     }
     toast('Mata pelajaran dihapus.', 'info');
-    await queryClient.invalidateQueries({ queryKey: ['admin-subjects', classId] });
-    await queryClient.invalidateQueries({ queryKey: ['subjects', classId] });
+    await invalidateSubjects();
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-bold text-fg-primary">
             Daftar Mata Pelajaran ({subjects.length})
           </h2>
           <p className="text-xs text-fg-muted">
-            Kelola nama mapel, pengajar, kontak WhatsApp, warna identitas, dan ikon.
+            Kelola mapel, urutan tampil, pengajar, kontak WhatsApp, warna, ikon, dan status kunci.
           </p>
         </div>
         <Button size="sm" onClick={openCreate}>
@@ -150,45 +243,102 @@ export function SubjectsManager() {
         <SkeletonCard rows={5} />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {subjects.map((s) => {
+          {subjects.map((s, idx) => {
             const Icon = getSubjectIcon(s.icon);
+            const matCount = materialCounts.get(s.id) || 0;
+            const taskCount = assignmentCounts.get(s.id) || 0;
+
             return (
               <div
                 key={s.id}
-                className="flex items-center justify-between gap-3 rounded-2xl border border-border-line bg-bg-surface p-4"
+                className={`flex items-center justify-between gap-3 rounded-2xl border bg-bg-surface p-4 shadow-2xs transition-colors ${
+                  s.is_locked
+                    ? 'border-amber-500/35 bg-amber-500/[0.03]'
+                    : 'border-border-line'
+                }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-start gap-3 min-w-0">
                   <div
-                    className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
+                    className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5"
                     style={{ backgroundColor: `${s.color}18`, color: s.color }}
                   >
                     <Icon className="h-5 w-5" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-fg-primary truncate">
-                      {s.display_order}. {s.name}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-sm font-bold text-fg-primary truncate">
+                        {s.display_order}. {s.name}
+                      </span>
+                      {s.is_locked && (
+                        <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-bold">
+                          <Lock className="h-2.5 w-2.5" />
+                          Dikunci
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-fg-muted truncate">
                       {s.teacher_name || 'Belum ada guru'} •{' '}
                       <span className="font-mono">/{s.slug}</span>
                     </div>
+                    <div className="flex items-center gap-3 text-[11px] text-fg-secondary pt-0.5">
+                      <span className="inline-flex items-center gap-1">
+                        <BookOpen className="h-3 w-3 text-fg-muted" />
+                        {matCount} Materi
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <CheckSquare className="h-3 w-3 text-fg-muted" />
+                        {taskCount} Tugas
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-0.5 shrink-0">
                   <button
                     type="button"
-                    onClick={() => openEdit(s)}
-                    className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-subtle hover:text-fg-primary cursor-pointer"
+                    disabled={reordering || idx === 0}
+                    onClick={() => void handleSwapOrder(idx, -1)}
+                    title="Naikkan urutan"
+                    className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-subtle hover:text-fg-primary disabled:opacity-30 cursor-pointer"
                   >
-                    <Pencil className="h-4 w-4" />
+                    <ArrowUp className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
-                    onClick={() => void handleDelete(s)}
+                    disabled={reordering || idx === subjects.length - 1}
+                    onClick={() => void handleSwapOrder(idx, 1)}
+                    title="Turunkan urutan"
+                    className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-subtle hover:text-fg-primary disabled:opacity-30 cursor-pointer"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleLock(s)}
+                    title={s.is_locked ? 'Buka Kunci Mapel' : 'Kunci Mapel'}
+                    className={`rounded-lg p-1.5 cursor-pointer transition-colors ${
+                      s.is_locked
+                        ? 'text-amber-600 dark:text-amber-400 bg-amber-500/12'
+                        : 'text-fg-muted hover:bg-bg-subtle hover:text-fg-primary'
+                    }`}
+                  >
+                    {s.is_locked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEdit(s)}
+                    title="Edit Mapel"
+                    className="rounded-lg p-1.5 text-fg-muted hover:bg-bg-subtle hover:text-fg-primary cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(s)}
+                    title="Hapus Mapel"
                     className="rounded-lg p-1.5 text-fg-muted hover:bg-rose-500/10 hover:text-rose-500 cursor-pointer"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -202,6 +352,8 @@ export function SubjectsManager() {
         onClose={() => setFormOpen(false)}
         title={editing ? 'Edit Mata Pelajaran' : 'Tambah Mata Pelajaran'}
         subtitle={activeClass?.name}
+        badge={editing ? 'Edit' : 'Baru'}
+        showShortcutHint
         footer={
           <>
             <Button variant="secondary" size="sm" onClick={() => setFormOpen(false)}>
@@ -339,8 +491,36 @@ export function SubjectsManager() {
               })}
             </div>
           </div>
+
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-fg-primary cursor-pointer">
+            <input
+              type="checkbox"
+              checked={isLocked}
+              onChange={(e) => setIsLocked(e.target.checked)}
+              className="rounded accent-accent"
+            />
+            <span>Kunci mata pelajaran (tandai sebagai arsip/terkunci)</span>
+          </label>
         </form>
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={confirmDeleteSubject}
+        title={`Hapus Mapel "${deleteTarget?.name || ''}"?`}
+        description={
+          deleteTarget ? (
+            <p>
+              Seluruh <strong>{materialCounts.get(deleteTarget.id) || 0} materi</strong> dan{' '}
+              <strong>{assignmentCounts.get(deleteTarget.id) || 0} tugas</strong> di mata pelajaran
+              ini akan ikut terhapus permanen.
+            </p>
+          ) : null
+        }
+        confirmLabel="Hapus Permanen"
+        tone="danger"
+      />
     </div>
   );
 }

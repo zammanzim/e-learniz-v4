@@ -1,29 +1,24 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   ExternalLink,
-  Paperclip,
   Pencil,
-  Pin,
   Plus,
   Search,
   Trash2,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { formatWibDateTime } from '@/lib/time-wib';
-import { stripHtmlToExcerpt } from '@/lib/sanitize';
-import { getSubjectIcon } from '@/lib/icons';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTheme } from '@/features/personalization/ThemeContext';
 import { useToast } from '@/components/ui/ToastContext';
-import { Modal } from '@/components/ui/Modal';
+import { Sheet } from '@/components/ui/Sheet';
+import { ActionFab } from '@/components/ui/ActionFab';
 import { Button, EmptyState, SkeletonCard } from '@/components/ui/Primitives';
-import { EASE_OUT_EXPO } from '@/components/ui/MotionPrimitives';
 import { RichContentRenderer } from '@/components/editor/RichContentRenderer';
 import { MediaAttachmentStrip } from '@/components/media/MediaLightbox';
+import { MaterialCard } from './MaterialCard';
 import { MaterialFormModal } from './MaterialFormModal';
 import type { Material, Subject } from '@/types/database';
 
@@ -192,6 +187,8 @@ export function MaterialsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <SkeletonCard rows={3} />
           <SkeletonCard rows={3} />
+          <SkeletonCard rows={3} />
+          <SkeletonCard rows={3} />
         </div>
       ) : filtered.length === 0 ? (
         <EmptyState
@@ -200,97 +197,20 @@ export function MaterialsPage() {
           description="Belum ada materi pelajaran yang sesuai dengan filter pencarian saat ini."
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <AnimatePresence mode="popLayout" initial={false}>
-            {filtered.map((mat, idx) => {
-              const subj = subjectMap.get(mat.subject_id);
-              const SubjIcon = getSubjectIcon(subj?.icon);
-              const excerpt = mat.summary || stripHtmlToExcerpt(mat.content_html, 150);
-
-              return (
-                <motion.article
-                  key={mat.id}
-                  layout="position"
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={{
-                    duration: 0.22,
-                    delay: Math.min(idx * 0.025, 0.2),
-                    ease: EASE_OUT_EXPO,
-                  }}
-                  whileHover={{ y: -3 }}
-                  whileTap={{ scale: 0.99 }}
-                  onClick={() => setReadingMaterial(mat)}
-                  className="group flex flex-col justify-between rounded-2xl border border-border-line bg-bg-surface hover:border-border-strong hover:shadow-sm p-5 transition-colors cursor-pointer shadow-2xs space-y-3"
-                >
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {subj && (
-                        <Link
-                          to={`/mapel/${subj.slug}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[11px] font-semibold hover:opacity-85 truncate"
-                          style={{
-                            backgroundColor: `${subj.color}16`,
-                            color: subj.color,
-                          }}
-                        >
-                          <SubjIcon className="h-3 w-3 shrink-0" />
-                          <span className="truncate">{subj.name}</span>
-                        </Link>
-                      )}
-                      {mat.chapter && (
-                        <span className="rounded-lg bg-bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-secondary truncate">
-                          {mat.chapter}
-                        </span>
-                      )}
-                    </div>
-
-                    {mat.is_pinned && (
-                      <Pin className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-                    )}
-                  </div>
-
-                  <div>
-                    <h2 className="text-sm sm:text-base font-bold text-fg-primary group-hover:text-accent transition-colors">
-                      {mat.title}
-                    </h2>
-                    {excerpt && (
-                      <p className="text-xs text-fg-secondary mt-1 line-clamp-3 leading-relaxed">
-                        {excerpt}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-border-line/70 text-[11px] text-fg-muted">
-                  <span>{formatWibDateTime(mat.created_at, prefs.locale)}</span>
-                  <div className="flex items-center gap-2.5">
-                    {mat.attachments?.length > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <Paperclip className="h-3 w-3" />
-                        {mat.attachments.length}
-                      </span>
-                    )}
-                    {mat.external_links?.length > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <ExternalLink className="h-3 w-3" />
-                        {mat.external_links.length}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                </motion.article>
-              );
-            })}
-          </AnimatePresence>
+        <div key={String(subjectFilter)} className="grid grid-cols-1 md:grid-cols-2 gap-4 elz-view-enter">
+          {filtered.map((mat) => (
+            <MaterialCard
+              key={mat.id}
+              material={mat}
+              subject={subjectMap.get(mat.subject_id)}
+              onOpenDetail={() => setReadingMaterial(mat)}
+            />
+          ))}
         </div>
       )}
 
-      {/* Reader Modal */}
-      <Modal
+      {/* Reader Sheet */}
+      <Sheet
         open={Boolean(readingMaterial)}
         onClose={() => setReadingMaterial(null)}
         title={readingMaterial?.title || 'Materi Pelajaran'}
@@ -305,7 +225,11 @@ export function MaterialsPage() {
                 .join(' • ')
             : undefined
         }
-        size="xl"
+        icon={BookOpen}
+        badge={readingMaterial?.chapter || null}
+        badgeTone="info"
+        size="wide"
+        selectable
         footer={
           readingMaterial && canManageActiveClassContent ? (
             <>
@@ -361,7 +285,7 @@ export function MaterialsPage() {
             <MediaAttachmentStrip attachments={readingMaterial.attachments || []} />
           </div>
         )}
-      </Modal>
+      </Sheet>
 
       <MaterialFormModal
         open={formOpen}
@@ -372,6 +296,22 @@ export function MaterialsPage() {
         onSaved={() => {
           void queryClient.invalidateQueries({ queryKey: ['materials-page', classId] });
         }}
+      />
+
+      <ActionFab
+        actions={[
+          {
+            id: 'add-material',
+            label: 'Tambah Materi',
+            icon: Plus,
+            primary: true,
+            hidden: !canManageActiveClassContent,
+            onClick: () => {
+              setEditingMaterial(null);
+              setFormOpen(true);
+            },
+          },
+        ]}
       />
     </div>
   );

@@ -683,9 +683,11 @@ security definer
 set search_path = ''
 as $$
 begin
-    -- Izinkan penuh jika dipanggil menggunakan service_role (Worker) atau super_admin
-    if current_setting('request.jwt.claim.role', true) = 'service_role'
-       or session_user = 'postgres'
+    -- Izinkan penuh jika dipanggil menggunakan service_role (Worker), postgres, atau super_admin
+    if current_setting('role', true) = 'service_role'
+       or coalesce((select auth.jwt())->>'role', '') = 'service_role'
+       or current_setting('request.jwt.claim.role', true) = 'service_role'
+       or session_user in ('postgres', 'supabase_admin')
        or (select v4_private.is_super_admin()) then
         return new;
     end if;

@@ -103,16 +103,16 @@ export function EmptyState({
 
 export function SkeletonCard({ rows = 3 }: { rows?: number }) {
   return (
-    <div className="rounded-2xl border border-border-line bg-bg-surface p-4 space-y-3 animate-pulse">
+    <div className="rounded-2xl border border-border-line bg-bg-surface p-4 space-y-3">
       <div className="flex items-center gap-3">
-        <div className="h-9 w-9 rounded-xl bg-bg-subtle" />
+        <div className="h-9 w-9 rounded-xl elz-skel" />
         <div className="space-y-1.5 flex-1">
-          <div className="h-3.5 w-1/3 rounded bg-bg-subtle" />
-          <div className="h-2.5 w-1/4 rounded bg-bg-subtle" />
+          <div className="h-3.5 w-1/3 rounded elz-skel" />
+          <div className="h-2.5 w-1/4 rounded elz-skel" />
         </div>
       </div>
       {Array.from({ length: rows }).map((_, idx) => (
-        <div key={idx} className="h-3 w-full rounded bg-bg-subtle" />
+        <div key={idx} className="h-3 w-full rounded elz-skel" />
       ))}
     </div>
   );

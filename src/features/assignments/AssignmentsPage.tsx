@@ -1,41 +1,32 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   BookOpen,
   CheckCircle2,
-  Circle,
-  Clock,
-  Paperclip,
+  CheckSquare,
   Pencil,
-  Pin,
   Plus,
   Search,
   Trash2,
-  Zap,
+  Users,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import {
   formatWibDateTime,
-  getDeadlineStatus,
   getEffectiveScheduleTarget,
 } from '@/lib/time-wib';
-import { stripHtmlToExcerpt } from '@/lib/sanitize';
-import { getSubjectIcon } from '@/lib/icons';
 import { useAuth } from '@/features/auth/AuthContext';
 import { useTheme } from '@/features/personalization/ThemeContext';
 import { useToast } from '@/components/ui/ToastContext';
-import { Modal } from '@/components/ui/Modal';
+import { Sheet } from '@/components/ui/Sheet';
+import { ActionFab } from '@/components/ui/ActionFab';
+import { SegmentedGlider } from '@/components/ui/SegmentedGlider';
 import { Button, EmptyState, SkeletonCard } from '@/components/ui/Primitives';
-import {
-  EASE_OUT_EXPO,
-  SPRING_GENTLE,
-  SPRING_POP,
-  SlidingTabPill,
-} from '@/components/ui/MotionPrimitives';
 import { RichContentRenderer } from '@/components/editor/RichContentRenderer';
 import { MediaAttachmentStrip } from '@/components/media/MediaLightbox';
+import { AssignmentCard } from './AssignmentCard';
+import { fetchClassAssignmentStats } from './assignmentProgress';
 import { AssignmentFormModal } from './AssignmentFormModal';
 import type {
   Assignment,
@@ -65,6 +56,7 @@ export function AssignmentsPage() {
   const classId = activeClass?.id ?? null;
 
   const [statusTab, setStatusTab] = useState<TaskStatusTab>('pending');
+  const statusTabsRef = useRef<HTMLDivElement>(null);
   const [subjectFilter, setSubjectFilter] = useState<number | 'all'>('all');
   const [search, setSearch] = useState('');
   const [detailAssignment, setDetailAssignment] = useState<Assignment | null>(null);
@@ -93,7 +85,9 @@ export function AssignmentsPage() {
             .order('created_at', { ascending: false }),
           supabase
             .from('materials')
-            .select('id, class_id, subject_id, chapter, title, summary, content_html, attachments, external_links, is_pinned, display_order, created_at, updated_at, author_id')
+            .select(
+              'id, class_id, subject_id, chapter, title, summary, content_html, attachments, external_links, is_pinned, display_order, created_at, updated_at, author_id',
+            )
             .eq('class_id', classId!),
           supabase
             .from('schedule_periods')
@@ -109,6 +103,12 @@ export function AssignmentsPage() {
             : Promise.resolve({ data: [] as AssignmentProgress[] }),
         ]);
 
+      const assignmentsList = (assignmentsRes.data || []) as Assignment[];
+      const classStats = await fetchClassAssignmentStats(
+        classId!,
+        assignmentsList.map((a) => a.id),
+      );
+
       const scheduledSubjectIds = new Set<number>();
       ((periodsRes.data || []) as Pick<SchedulePeriod, 'subject_id'>[]).forEach((p) => {
         if (p.subject_id) scheduledSubjectIds.add(p.subject_id);
@@ -120,10 +120,13 @@ export function AssignmentsPage() {
 
       return {
         subjects: (subjectsRes.data || []) as Subject[],
-        assignments: (assignmentsRes.data || []) as Assignment[],
+        assignments: assignmentsList,
         materials: (materialsRes.data || []) as Material[],
         scheduledSubjectIds,
         doneIds,
+        studentIdSet: classStats.studentIdSet,
+        totalStudents: classStats.totalStudents,
+        classDoneCounts: classStats.classDoneCounts,
       };
     },
   });
@@ -133,6 +136,8 @@ export function AssignmentsPage() {
   const materials = data?.materials || [];
   const scheduledSubjectIds = data?.scheduledSubjectIds || new Set<number>();
   const doneIds = data?.doneIds || new Set<number>();
+  const totalStudents = data?.totalStudents || 0;
+  const classDoneCounts = data?.classDoneCounts || {};
 
   const subjectMap = useMemo(() => {
     const map = new Map<number, Subject>();
@@ -169,10 +174,25 @@ export function AssignmentsPage() {
       await queryClient.cancelQueries({ queryKey: key });
       const prev = queryClient.getQueryData<typeof data>(key);
       if (prev) {
+        const wasDone = prev.doneIds.has(assignmentId);
         const nextSet = new Set(prev.doneIds);
         if (nextDone) nextSet.add(assignmentId);
         else nextSet.delete(assignmentId);
-        queryClient.setQueryData(key, { ...prev, doneIds: nextSet });
+
+        const nextClassCounts = { ...prev.classDoneCounts };
+        if (prev.studentIdSet.has(profile.id) && wasDone !== nextDone) {
+          const currentCount = nextClassCounts[assignmentId] || 0;
+          nextClassCounts[assignmentId] = Math.max(
+            0,
+            Math.min(prev.totalStudents, currentCount + (nextDone ? 1 : -1)),
+          );
+        }
+
+        queryClient.setQueryData(key, {
+          ...prev,
+          doneIds: nextSet,
+          classDoneCounts: nextClassCounts,
+        });
       }
       return { prev };
     },
@@ -285,19 +305,25 @@ export function AssignmentsPage() {
         </div>
 
         <div className="h-2.5 w-full rounded-full bg-bg-subtle overflow-hidden">
-          <motion.div
-            className="h-full rounded-full bg-accent"
-            initial={{ width: 0 }}
-            animate={{ width: `${percent}%` }}
-            transition={SPRING_GENTLE}
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            style={{ width: `${percent}%` }}
           />
         </div>
       </div>
 
-      {/* Filter Bar: 3 Status Tabs dengan Sliding Pill + Search + Subject Chips */}
+      {/* Filter Bar: 3 Status Tabs dengan Pure-GPU Sliding Pill + Search + Subject Chips */}
       <div className="space-y-3">
         <div className="flex flex-col sm:flex-row gap-3">
-          <div className="grid grid-cols-3 rounded-xl border border-border-line bg-bg-surface p-1 sm:w-80 shrink-0">
+          <div
+            ref={statusTabsRef}
+            className="relative grid grid-cols-3 rounded-xl border border-border-line bg-bg-surface p-1 sm:w-80 shrink-0"
+          >
+            <SegmentedGlider
+              containerRef={statusTabsRef}
+              activeKey={statusTab}
+              className="rounded-lg bg-accent shadow-2xs"
+            />
             {(
               [
                 { key: 'pending', label: `${t('tasks_pending')} (${pendingCount})` },
@@ -310,18 +336,13 @@ export function AssignmentsPage() {
                 <button
                   key={tab.key}
                   type="button"
+                  data-tab-key={tab.key}
                   onClick={() => setStatusTab(tab.key)}
-                  className={`relative rounded-lg py-1.5 px-2 text-xs font-semibold transition-colors cursor-pointer truncate ${
+                  className={`relative z-10 rounded-lg py-1.5 px-2 text-xs font-semibold transition-colors cursor-pointer truncate ${
                     active ? 'text-accent-fg' : 'text-fg-secondary hover:text-fg-primary'
                   }`}
                 >
-                  {active && (
-                    <SlidingTabPill
-                      layoutId="assignments-status-pill"
-                      className="bg-accent shadow-2xs"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
+                  {tab.label}
                 </button>
               );
             })}
@@ -369,11 +390,13 @@ export function AssignmentsPage() {
         </div>
       </div>
 
-      {/* Task List */}
+      {/* Task Grid (1 kolom di HP, 2 kolom di desktop) */}
       {isLoading ? (
-        <div className="space-y-3">
-          <SkeletonCard rows={2} />
-          <SkeletonCard rows={2} />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <SkeletonCard rows={3} />
+          <SkeletonCard rows={3} />
+          <SkeletonCard rows={3} />
+          <SkeletonCard rows={3} />
         </div>
       ) : sortedAndFiltered.length === 0 ? (
         <EmptyState
@@ -390,155 +413,40 @@ export function AssignmentsPage() {
           }
         />
       ) : (
-        <div className="space-y-3">
-          <AnimatePresence mode="popLayout" initial={false}>
-            {sortedAndFiltered.map((task, idx) => {
-              const isDone = doneIds.has(task.id);
-              const subj = subjectMap.get(task.subject_id);
-              const SubjIcon = getSubjectIcon(subj?.icon);
-              const isSchedulePriority = scheduledSubjectIds.has(task.subject_id) && !isDone;
-              const deadline = getDeadlineStatus(task.due_at, isDone, prefs.locale);
-              const excerpt = stripHtmlToExcerpt(task.content_html, 160);
+        <div
+          key={`${statusTab}-${subjectFilter}`}
+          className="grid grid-cols-1 md:grid-cols-2 gap-4 elz-view-enter"
+        >
+          {sortedAndFiltered.map((task) => {
+            const isDone = doneIds.has(task.id);
+            const subj = subjectMap.get(task.subject_id);
+            const relatedMaterial = task.material_id
+              ? materialMap.get(task.material_id)
+              : undefined;
+            const isSchedulePriority = scheduledSubjectIds.has(task.subject_id) && !isDone;
 
-              return (
-                <motion.article
-                  key={task.id}
-                  layout="position"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: isDone ? 0.8 : 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96, y: -6 }}
-                  transition={{
-                    duration: 0.22,
-                    delay: Math.min(idx * 0.02, 0.16),
-                    ease: EASE_OUT_EXPO,
-                  }}
-                  whileHover={{ y: -2 }}
-                  onClick={() => setDetailAssignment(task)}
-                  className={`group flex items-start gap-3.5 rounded-2xl border p-4 transition-colors cursor-pointer shadow-2xs ${
-                    isDone
-                      ? 'border-border-line/70 bg-bg-surface/65'
-                      : 'border-border-line bg-bg-surface hover:border-border-strong hover:shadow-sm'
-                  }`}
-                >
-                  {/* Check Button dengan Spring Pop */}
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.78 }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleMutation.mutate({ assignmentId: task.id, nextDone: !isDone });
-                    }}
-                    title={isDone ? 'Batalkan Selesai' : t('mark_done')}
-                    className={`mt-0.5 rounded-full p-0.5 transition-colors cursor-pointer shrink-0 ${
-                      isDone ? 'text-emerald-500' : 'text-fg-muted hover:text-accent'
-                    }`}
-                  >
-                    <motion.span
-                      key={isDone ? 'checked' : 'unchecked'}
-                      initial={{ scale: 0.55, rotate: -18 }}
-                      animate={{ scale: 1, rotate: 0 }}
-                      transition={SPRING_POP}
-                      className="block"
-                    >
-                      {isDone ? (
-                        <CheckCircle2 className="h-5 w-5" />
-                      ) : (
-                        <Circle className="h-5 w-5" />
-                      )}
-                    </motion.span>
-                  </motion.button>
-
-                <div className="flex-1 min-w-0 space-y-2">
-                  {/* Meta Row */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {subj && (
-                      <Link
-                        to={`/mapel/${subj.slug}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-semibold"
-                        style={{
-                          backgroundColor: `${subj.color}16`,
-                          color: subj.color,
-                        }}
-                      >
-                        <SubjIcon className="h-3 w-3" />
-                        <span>{subj.name}</span>
-                      </Link>
-                    )}
-
-                    <span className="rounded-lg bg-bg-subtle px-2 py-0.5 text-[11px] font-medium text-fg-secondary">
-                      {TASK_TYPE_LABELS[task.task_type]}
-                    </span>
-
-                    {isSchedulePriority && (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/12 text-amber-600 dark:text-amber-400 px-2 py-0.5 text-[11px] font-semibold">
-                        <Zap className="h-3 w-3" />
-                        {t('priority_schedule_badge')}
-                      </span>
-                    )}
-
-                    {task.is_pinned && (
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-accent-soft text-accent px-2 py-0.5 text-[11px] font-semibold">
-                        <Pin className="h-3 w-3" />
-                        Dipin
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Title & Excerpt */}
-                  <div>
-                    <h2
-                      className={`text-sm sm:text-base font-bold transition-colors ${
-                        isDone
-                          ? 'line-through text-fg-muted'
-                          : 'text-fg-primary group-hover:text-accent'
-                      }`}
-                    >
-                      {task.title}
-                    </h2>
-                    {excerpt && (
-                      <p className="text-xs text-fg-secondary mt-1 line-clamp-2 leading-relaxed">
-                        {excerpt}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Footer Info */}
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] text-fg-muted pt-0.5">
-                    {deadline.label && (
-                      <span
-                        className={`inline-flex items-center gap-1 font-medium ${
-                          deadline.urgency === 'overdue'
-                            ? 'text-rose-500 font-semibold'
-                            : deadline.urgency === 'soon'
-                              ? 'text-amber-600 dark:text-amber-400 font-semibold'
-                              : ''
-                        }`}
-                      >
-                        <Clock className="h-3 w-3" />
-                        {deadline.label}
-                      </span>
-                    )}
-
-                    {task.submission_note && <span>• {task.submission_note}</span>}
-
-                    {task.attachments?.length > 0 && (
-                      <span className="inline-flex items-center gap-1">
-                        <Paperclip className="h-3 w-3" />
-                        {task.attachments.length} lampiran
-                      </span>
-                    )}
-                  </div>
-                </div>
-                </motion.article>
-              );
-            })}
-          </AnimatePresence>
+            return (
+              <AssignmentCard
+                key={task.id}
+                task={task}
+                subject={subj}
+                relatedMaterial={relatedMaterial}
+                isDone={isDone}
+                isSchedulePriority={isSchedulePriority}
+                classDoneCount={classDoneCounts[task.id] || 0}
+                totalStudents={totalStudents}
+                onOpenDetail={() => setDetailAssignment(task)}
+                onToggleDone={() =>
+                  toggleMutation.mutate({ assignmentId: task.id, nextDone: !isDone })
+                }
+              />
+            );
+          })}
         </div>
       )}
 
-      {/* Detail Tugas Modal */}
-      <Modal
+      {/* Detail Tugas Sheet */}
+      <Sheet
         open={Boolean(detailAssignment)}
         onClose={() => setDetailAssignment(null)}
         title={detailAssignment?.title || 'Detail Tugas'}
@@ -555,7 +463,17 @@ export function AssignmentsPage() {
                 .join(' • ')
             : undefined
         }
-        size="xl"
+        icon={CheckSquare}
+        badge={
+          detailAssignment
+            ? doneIds.has(detailAssignment.id)
+              ? 'Tuntas'
+              : TASK_TYPE_LABELS[detailAssignment.task_type]
+            : null
+        }
+        badgeTone="info"
+        size="wide"
+        selectable
         footer={
           detailAssignment ? (
             <div className="w-full flex flex-wrap items-center justify-between gap-2">
@@ -606,6 +524,32 @@ export function AssignmentsPage() {
       >
         {detailAssignment && (
           <div className="space-y-4">
+            {totalStudents > 0 && (() => {
+              const doneCount = Math.min(classDoneCounts[detailAssignment.id] || 0, totalStudents);
+              const pct = Math.round((doneCount / totalStudents) * 100);
+              return (
+                <div className="rounded-xl border border-border-line bg-bg-canvas/70 px-3.5 py-2.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-fg-primary">
+                      <Users className="h-3.5 w-3.5 text-accent" />
+                      <span>Progres Sekelas</span>
+                    </span>
+                    <span className="font-mono font-semibold text-fg-secondary tabular-nums">
+                      {doneCount}/{totalStudents} siswa ({pct}%)
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-bg-subtle overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ${
+                        pct >= 100 ? 'bg-emerald-500' : 'bg-accent'
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
+
             {detailAssignment.submission_note && (
               <div className="rounded-xl border border-border-line bg-bg-subtle/60 px-3.5 py-2.5 text-xs text-fg-secondary">
                 <strong className="text-fg-primary">Catatan Pengumpulan:</strong>{' '}
@@ -636,7 +580,7 @@ export function AssignmentsPage() {
             <MediaAttachmentStrip attachments={detailAssignment.attachments || []} />
           </div>
         )}
-      </Modal>
+      </Sheet>
 
       <AssignmentFormModal
         open={formOpen}
@@ -653,6 +597,22 @@ export function AssignmentsPage() {
             queryKey: ['pending-tasks-badge', classId, profile?.id],
           });
         }}
+      />
+
+      <ActionFab
+        actions={[
+          {
+            id: 'add-task',
+            label: 'Tambah Tugas',
+            icon: Plus,
+            primary: true,
+            hidden: !canManageActiveClassContent,
+            onClick: () => {
+              setEditingAssignment(null);
+              setFormOpen(true);
+            },
+          },
+        ]}
       />
     </div>
   );
